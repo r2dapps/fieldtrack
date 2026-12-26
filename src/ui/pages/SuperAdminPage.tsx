@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Building2, ExternalLink, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Building2, ChevronDown, ExternalLink, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { formatBytes } from '../../domain/geo';
 import { getRoleLabel } from '../../domain/rbac';
@@ -46,6 +46,9 @@ export function SuperAdminPage() {
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [usage, setUsage] = useState<CompanyUsage[]>([]);
+  /** Cards the operator opened or closed by hand; others follow the default below. */
+  const [openById, setOpenById] = useState<Record<string, boolean>>({});
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const [editTarget, setEditTarget] = useState<ManagedTenant | null>(null);
   const [editName, setEditName] = useState('');
   const [editColor, setEditColor] = useState('#2563eb');
@@ -85,6 +88,10 @@ export function SuperAdminPage() {
     );
   }, [tenants, search]);
 
+  const isOpen = (id: string) => openById[id] ?? (tenants.length <= 1 || (search.trim() !== '' && shown.length <= 2));
+  const allOpen = shown.length > 0 && shown.every((t) => isOpen(t.id));
+  const setAllOpen = (open: boolean) => setOpenById(Object.fromEntries(tenants.map((t) => [t.id, open])));
+
   /** The address company owners and admins sign in at (this site, minus the /superadmin part). */
   const adminLoginUrl = `${window.location.href.split('#')[0]}#/admin/login`;
 
@@ -94,6 +101,7 @@ export function SuperAdminPage() {
       setPageError(null);
       // Usage is extra information: the console still works if it cannot be read.
       setUsage(await platformRepository.listUsage().catch(() => []));
+      setRefreshedAt(new Date());
     } catch (err) {
       setPageError(err instanceof Error ? err.message : 'Could not load companies.');
     } finally {
@@ -211,7 +219,7 @@ export function SuperAdminPage() {
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-4">
-        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-white">
               <ShieldCheck className="h-4 w-4" />
@@ -245,7 +253,7 @@ export function SuperAdminPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl space-y-4 px-4 py-6">
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-6">
         {pageError && (
           <div
             role="alert"
@@ -339,6 +347,22 @@ export function SuperAdminPage() {
                 <RefreshCw className="h-4 w-4" />
               </button>
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500 tabular-nums">
+              <span>
+                {shown.length} of {tenants.length} {tenants.length === 1 ? 'company' : 'companies'}
+                {refreshedAt &&
+                  ` · updated ${refreshedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+              </span>
+              {shown.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setAllOpen(!allOpen)}
+                  className="-my-2 inline-flex h-10 items-center font-medium text-blue-600 hover:text-blue-700"
+                >
+                  {allOpen ? 'Collapse all' : 'Expand all'}
+                </button>
+              )}
+            </div>
           </>
         )}
         {!loaded ? (
@@ -364,12 +388,21 @@ export function SuperAdminPage() {
             No company matches "{search}".
           </p>
         ) : (
-          shown.map((t) => {
+          <div className="grid items-start gap-4 xl:grid-cols-2">
+          {shown.map((t) => {
             const hasOwner = t.admins.some((a) => a.role === 'owner');
+            const open = isOpen(t.id);
+            const reported = usageByTenant.get(t.id);
             return (
-              <section key={t.id} className="rounded-2xl border border-slate-200 bg-white shadow-xs">
+              <section key={t.id} className="min-w-0 rounded-2xl border border-slate-200 bg-white shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-                  <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-label={`${open ? 'Collapse' : 'Expand'} ${t.companyName}`}
+                    onClick={() => setOpenById((prev) => ({ ...prev, [t.id]: !open }))}
+                    className="-m-2 flex min-w-[min(100%,16rem)] flex-1 items-center gap-3 rounded-xl p-2 text-left hover:bg-slate-50"
+                  >
                     <span
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-semibold text-white"
                       style={{ backgroundColor: t.primaryColor }}
@@ -382,8 +415,19 @@ export function SuperAdminPage() {
                         Code {t.companyCode}
                         {t.createdAt && ` · created ${new Date(t.createdAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`}
                       </p>
+                      {!open && (
+                        <p className="mt-0.5 truncate text-xs text-slate-500 tabular-nums">
+                          {t.admins.length} {t.admins.length === 1 ? 'manager' : 'managers'}
+                          {reported ? ` · ${reported.employeeCount} ${reported.employeeCount === 1 ? 'employee' : 'employees'}` : ''}
+                          {!hasOwner ? ' · no owner yet' : ''}
+                        </p>
+                      )}
                     </div>
-                  </div>
+                    <ChevronDown
+                      className={`ml-auto h-4 w-4 shrink-0 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${
@@ -401,6 +445,8 @@ export function SuperAdminPage() {
                   </div>
                 </div>
 
+                {open && (
+                <>
                 <div className="flex flex-wrap gap-2 border-t border-slate-100 px-4 py-2.5">
                   <button
                     type="button"
@@ -509,9 +555,12 @@ export function SuperAdminPage() {
                     An invited person gets access the first time they sign in with that Google account at the admin login.
                   </p>
                 </div>
+                </>
+                )}
               </section>
             );
-          })
+          })}
+          </div>
         )}
       </main>
 
