@@ -1,7 +1,6 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { getHomeRouteForRole, hasPermission, type Permission } from './domain/rbac';
-import type { UserRole } from './domain/types';
+import { getHomeRouteForRole, ROLE_PERMISSIONS, type Permission } from './domain/rbac';
 import { AppProvider, useApp } from './state/AppContext';
 import { AppShell } from './ui/components/AppShell';
 import { ErrorBoundary } from './ui/components/ErrorBoundary';
@@ -16,18 +15,18 @@ import { LoginPage } from './ui/pages/LoginPage';
 import { SettingsUsagePage } from './ui/pages/SettingsUsagePage';
 import { SuperAdminPage } from './ui/pages/SuperAdminPage';
 
-function RequireRoles({
-  roles,
+/**
+ * Route guard. A route names the ONE permission it needs; roles are never listed here, so
+ * the role → permission matrix in domain/rbac.ts stays the single place access is decided.
+ */
+function RequirePermission({
   permission,
-  redirectTo = '/login',
   children,
 }: {
-  roles: UserRole[];
-  permission?: Permission;
-  redirectTo?: string;
+  permission: Permission;
   children: ReactNode;
 }) {
-  const { user, loading } = useApp();
+  const { user, loading, error, can } = useApp();
 
   if (loading) {
     return (
@@ -37,13 +36,24 @@ function RequireRoles({
     );
   }
 
-  if (!user) return <Navigate to={redirectTo} replace />;
-
-  if (!roles.includes(user.role) || (permission && !hasPermission(user.role, permission))) {
-    return <Navigate to={getHomeRouteForRole(user.role)} replace />;
+  if (!user) {
+    const employeeArea = ROLE_PERMISSIONS.employee.includes(permission);
+    return <Navigate to={employeeArea ? '/login' : '/admin/login'} replace />;
   }
 
-  return <>{children}</>;
+  // Signed in, but this area belongs to another role: send them to their own home.
+  if (!can(permission)) return <Navigate to={getHomeRouteForRole(user.role)} replace />;
+
+  return (
+    <>
+      {error && (
+        <div role="alert" className="bg-rose-600 px-4 py-2 text-center text-xs font-medium text-white">
+          {error}
+        </div>
+      )}
+      {children}
+    </>
+  );
 }
 
 function HomeRedirect() {
@@ -70,106 +80,78 @@ export function App() {
             <Route
               path="/superadmin"
               element={
-                <RequireRoles
-                  roles={['superadmin']}
-                  permission="platform:manage_tenants"
-                  redirectTo="/admin/login"
-                >
+                <RequirePermission permission="platform:manage_tenants">
                   <SuperAdminPage />
-                </RequireRoles>
+                </RequirePermission>
               }
             />
             <Route
               path="/admin"
               element={
-                <RequireRoles
-                  roles={['superadmin', 'owner', 'admin']}
-                  permission="tenant:view_dashboard"
-                  redirectTo="/admin/login"
-                >
+                <RequirePermission permission="tenant:view_dashboard">
                   <AppShell>
                     <AdminDashboardPage />
                   </AppShell>
-                </RequireRoles>
+                </RequirePermission>
               }
             />
             <Route
               path="/admin/calendar"
               element={
-                <RequireRoles
-                  roles={['superadmin', 'owner', 'admin']}
-                  permission="attendance:view_all"
-                  redirectTo="/admin/login"
-                >
+                <RequirePermission permission="attendance:view_all">
                   <AppShell>
                     <AttendanceCalendarPage />
                   </AppShell>
-                </RequireRoles>
+                </RequirePermission>
               }
             />
             <Route
               path="/admin/employees"
               element={
-                <RequireRoles
-                  roles={['superadmin', 'owner', 'admin']}
-                  permission="employees:view"
-                  redirectTo="/admin/login"
-                >
+                <RequirePermission permission="employees:view">
                   <AppShell>
                     <EmployeesPage />
                   </AppShell>
-                </RequireRoles>
+                </RequirePermission>
               }
             />
             <Route
               path="/admin/employees/:id"
               element={
-                <RequireRoles
-                  roles={['superadmin', 'owner', 'admin']}
-                  permission="attendance:view_all"
-                  redirectTo="/admin/login"
-                >
+                <RequirePermission permission="attendance:view_all">
                   <AppShell>
                     <EmployeeHistoryPage />
                   </AppShell>
-                </RequireRoles>
+                </RequirePermission>
               }
             />
             <Route
               path="/admin/logs"
               element={
-                <RequireRoles
-                  roles={['superadmin', 'owner', 'admin']}
-                  permission="attendance:view_all"
-                  redirectTo="/admin/login"
-                >
+                <RequirePermission permission="attendance:view_all">
                   <AppShell>
                     <AttendanceLogsPage />
                   </AppShell>
-                </RequireRoles>
+                </RequirePermission>
               }
             />
             <Route
               path="/admin/settings"
               element={
-                <RequireRoles
-                  roles={['superadmin', 'owner', 'admin']}
-                  permission="tenant:view_dashboard"
-                  redirectTo="/admin/login"
-                >
+                <RequirePermission permission="tenant:view_dashboard">
                   <AppShell>
                     <SettingsUsagePage />
                   </AppShell>
-                </RequireRoles>
+                </RequirePermission>
               }
             />
 
             <Route
               path="/field"
               element={
-                <RequireRoles roles={['employee']} permission="attendance:clock_self">
+                <RequirePermission permission="attendance:clock_self">
                   <EmployeeFieldPage />
-                </RequireRoles>
+                </RequirePermission>
               }
             />
 

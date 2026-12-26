@@ -10,6 +10,7 @@ import {
   formatTime,
 } from '../../domain/geo';
 import { useApp } from '../../state/AppContext';
+import { PhotoThumb } from '../components/PhotoThumb';
 import { StatusBadge } from '../components/StatusBadge';
 
 export function EmployeeHistoryPage() {
@@ -137,11 +138,7 @@ export function EmployeeHistoryPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
                     {log.checkInPhoto?.previewUrl ? (
-                      <img
-                        src={log.checkInPhoto.watermarkPreviewUrl ?? log.checkInPhoto.previewUrl}
-                        alt="In selfie"
-                        className="h-9 w-9 shrink-0 rounded-lg object-cover"
-                      />
+                      <PhotoThumb photo={log.checkInPhoto} alt="In selfie" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
                     ) : (
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-400">
                         <Camera className="h-3.5 w-3.5" />
@@ -160,13 +157,7 @@ export function EmployeeHistoryPage() {
                   </div>
                   <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
                     {log.checkOutPhoto?.previewUrl ? (
-                      <img
-                        src={
-                          log.checkOutPhoto.watermarkPreviewUrl ?? log.checkOutPhoto.previewUrl
-                        }
-                        alt="Out selfie"
-                        className="h-9 w-9 shrink-0 rounded-lg object-cover"
-                      />
+                      <PhotoThumb photo={log.checkOutPhoto} alt="Out selfie" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
                     ) : (
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-400">
                         <Camera className="h-3.5 w-3.5" />

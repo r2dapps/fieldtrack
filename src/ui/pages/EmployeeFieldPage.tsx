@@ -22,6 +22,7 @@ import {
 } from '../../domain/geo';
 import type { CapturedPhotoPayload, GeoPoint } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
+import { PhotoThumb } from '../components/PhotoThumb';
 import { GeoCameraModal } from '../components/GeoCameraModal';
 import { StatusBadge } from '../components/StatusBadge';
 
@@ -297,11 +298,7 @@ export function EmployeeFieldPage() {
                 myLogs.map((log) => (
                   <div key={log.id} className="flex items-center gap-3 px-4 py-3">
                     {log.checkInPhoto?.previewUrl ? (
-                      <img
-                        src={log.checkInPhoto.watermarkPreviewUrl ?? log.checkInPhoto.previewUrl}
-                        alt="Check-in selfie"
-                        className="h-11 w-11 shrink-0 rounded-xl object-cover"
-                      />
+                      <PhotoThumb photo={log.checkInPhoto} alt="Check-in selfie" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
                     ) : (
                       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
                         <Camera className="h-4 w-4" />

@@ -128,3 +128,52 @@ export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
   const res = await fetch(dataUrl);
   return res.blob();
 }
+
+async function loadDrawable(blob: Blob): Promise<{ source: CanvasImageSource; width: number; height: number }> {
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(blob);
+    return { source: bitmap, width: bitmap.width, height: bitmap.height };
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Failed to decode image.'));
+      img.src = url;
+    });
+    return { source: img, width: img.naturalWidth, height: img.naturalHeight };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * Re-encodes a photo as a JPEG data URL no longer than `maxChars` characters, shrinking and
+ * lowering quality until it fits. Used to store selfies inside Firestore documents (1 MiB
+ * limit) on the Spark plan, where Cloud Storage is not available.
+ */
+export async function blobToJpegDataUrl(
+  blob: Blob,
+  maxDimension: number,
+  maxChars: number
+): Promise<string> {
+  const { source, width, height } = await loadDrawable(blob);
+  let dimension = maxDimension;
+  let quality = 0.7;
+
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const scale = Math.min(1, dimension / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas context unavailable.');
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    if (dataUrl.length <= maxChars) return dataUrl;
+    if (quality > 0.45) quality -= 0.1;
+    else dimension = Math.round(dimension * 0.8);
+  }
+  throw new Error('Could not compress the photograph enough to store it.');
+}

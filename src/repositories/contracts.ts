@@ -2,15 +2,20 @@ import type {
   AttendanceCorrectionInput,
   AttendanceFilter,
   AttendanceLog,
+  AttendancePhotoMeta,
   AuditLogEntry,
+  AdminRole,
   AuthUser,
   CheckInInput,
   CheckOutInput,
   CreateEmployeeInput,
+  CreateTenantInput,
   DailySummary,
   Employee,
+  ManagedTenant,
   RegisterCompanyInput,
   Tenant,
+  TenantAdmin,
   TenantBranding,
   TenantSettings,
   TenantUsage,
@@ -35,6 +40,15 @@ export interface TenantRepository {
   getUsage(tenantId: string): Promise<TenantUsage>;
   listAuditLogs(tenantId: string, limit?: number): Promise<AuditLogEntry[]>;
   resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }>;
+  listAdmins(tenantId: string): Promise<TenantAdmin[]>;
+  inviteAdmin(tenantId: string, email: string, role: AdminRole): Promise<void>;
+  removeAdmin(tenantId: string, email: string): Promise<void>;
+}
+
+/** Platform-operator (SuperAdmin) operations that span companies. */
+export interface PlatformRepository {
+  listTenants(): Promise<ManagedTenant[]>;
+  createTenant(input: CreateTenantInput): Promise<{ tenantId: string; companyCode: string }>;
 }
 
 export interface EmployeeRepository {
@@ -52,6 +66,8 @@ export interface AttendanceRepository {
   listLogs(tenantId: string, filter?: AttendanceFilter): Promise<AttendanceLog[]>;
   listDailySummaries(tenantId: string, yearMonth: string): Promise<DailySummary[]>;
   getOpenLogForEmployee(tenantId: string, employeeId: string): Promise<AttendanceLog | null>;
+  /** Lists carry only a thumbnail; this fetches the full-size selfie for one punch. */
+  getFullPhoto(tenantId: string, photo: AttendancePhotoMeta): Promise<string>;
   checkIn(input: CheckInInput): Promise<AttendanceLog>;
   checkOut(input: CheckOutInput): Promise<AttendanceLog>;
   correctAttendance(input: AttendanceCorrectionInput): Promise<AttendanceLog>;

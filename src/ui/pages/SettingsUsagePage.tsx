@@ -1,17 +1,28 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Database,
   HardDrive,
   Palette,
+  ShieldCheck,
   Sliders,
   Trash2,
 } from 'lucide-react';
 import { formatBytes } from '../../domain/geo';
-import { hasPermission } from '../../domain/rbac';
+import { getRoleLabel, type Permission } from '../../domain/rbac';
+import type { TenantAdmin } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
-type SettingsTab = 'branding' | 'policy' | 'usage' | 'data';
+type SettingsTab = 'branding' | 'policy' | 'admins' | 'usage' | 'data';
+
+// Each tab is visible only to roles holding its permission (see domain/rbac.ts).
+const TABS: { key: SettingsTab; label: string; icon: typeof Palette; permission: Permission }[] = [
+  { key: 'branding', label: 'Brand', icon: Palette, permission: 'tenant:manage_branding' },
+  { key: 'policy', label: 'Policy', icon: Sliders, permission: 'tenant:manage_policy' },
+  { key: 'admins', label: 'Admins', icon: ShieldCheck, permission: 'tenant:manage_admins' },
+  { key: 'usage', label: 'Usage', icon: HardDrive, permission: 'tenant:view_usage' },
+  { key: 'data', label: 'Data', icon: Database, permission: 'tenant:view_audit' },
+];
 
 export function SettingsUsagePage() {
   const {
@@ -19,13 +30,21 @@ export function SettingsUsagePage() {
     tenant,
     usage,
     auditLogs,
+    can,
     updateBranding,
     updateSettings,
     resetAttendanceData,
+    listAdmins,
+    inviteAdmin,
+    removeAdmin,
   } = useApp();
-  const canResetData = hasPermission(user?.role, 'tenant:reset_data');
+  const canResetData = can('tenant:reset_data');
+  const visibleTabs = TABS.filter((t) => can(t.permission));
 
-  const [tab, setTab] = useState<SettingsTab>('branding');
+  const [tab, setTab] = useState<SettingsTab>(visibleTabs[0]?.key ?? 'usage');
+  const [admins, setAdmins] = useState<TenantAdmin[]>([]);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [removeTarget, setRemoveTarget] = useState<TenantAdmin | null>(null);
   const [appDisplayName, setAppDisplayName] = useState(
     tenant?.branding.appDisplayName ?? 'FieldTrack'
   );
@@ -96,29 +115,74 @@ export function SettingsUsagePage() {
 
   const handleConfirmReset = async () => {
     setBusy(true);
+    setError(null);
     try {
       const res = await resetAttendanceData();
       setFeedback(`Cleared ${res.deletedRecords} attendance records`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Reset failed');
+    } finally {
       setResetOpen(false);
+      setBusy(false);
+    }
+  };
+
+  const loadAdmins = useCallback(async () => {
+    try {
+      setAdmins(await listAdmins());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load admins');
+    }
+  }, [listAdmins]);
+
+  useEffect(() => {
+    if (tab === 'admins') void loadAdmins();
+  }, [tab, loadAdmins]);
+
+  const handleInviteAdmin = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await inviteAdmin(newAdminEmail);
+      setFeedback(`Invited ${newAdminEmail.trim().toLowerCase()} as Admin`);
+      setNewAdminEmail('');
+      await loadAdmins();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invite failed');
     } finally {
       setBusy(false);
     }
   };
 
-  const TABS = [
-    { key: 'branding' as const, label: 'Brand', icon: Palette },
-    { key: 'policy' as const, label: 'Policy', icon: Sliders },
-    { key: 'usage' as const, label: 'Usage', icon: HardDrive },
-    { key: 'data' as const, label: 'Data', icon: Database },
-  ];
+  const handleConfirmRemoveAdmin = async () => {
+    if (!removeTarget) return;
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      await removeAdmin(removeTarget.email);
+      setFeedback(`Removed ${removeTarget.email}`);
+      await loadAdmins();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Remove failed');
+    } finally {
+      setRemoveTarget(null);
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold tracking-tight text-slate-900">Settings</h1>
 
       {/* Compact Tab Bar */}
-      <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/70 p-1">
-        {TABS.map((item) => {
+      <div
+        className="grid gap-1 rounded-xl bg-slate-200/70 p-1"
+        style={{ gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))` }}
+      >
+        {visibleTabs.map((item) => {
           const Icon = item.icon;
           const active = tab === item.key;
           return (
@@ -155,7 +219,7 @@ export function SettingsUsagePage() {
         </div>
       )}
 
-      {tab === 'branding' && (
+      {tab === 'branding' && can('tenant:manage_branding') && (
         <form
           onSubmit={handleSaveBranding}
           className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -208,7 +272,58 @@ export function SettingsUsagePage() {
         </form>
       )}
 
-      {tab === 'policy' && (
+      {tab === 'admins' && can('tenant:manage_admins') && (
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <p className="text-xs text-slate-500">
+            Admins run day-to-day operations: team, attendance and corrections. Only you (the
+            owner) can change branding and policy, manage admins, delete employees, or reset data.
+          </p>
+          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {admins.map((a) => (
+              <div key={`${a.email}-${a.status}`} className="flex items-center gap-3 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-slate-900">{a.email}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {getRoleLabel(a.role)}
+                    {a.status === 'invited' ? ' · invited, has not signed in yet' : ''}
+                    {a.uid === user?.id ? ' · you' : ''}
+                  </p>
+                </div>
+                {a.role === 'admin' && a.uid !== user?.id && (
+                  <button
+                    type="button"
+                    onClick={() => setRemoveTarget(a)}
+                    aria-label={`Remove ${a.email}`}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <form onSubmit={handleInviteAdmin} className="flex gap-2">
+            <input
+              type="email"
+              required
+              aria-label="Admin email"
+              value={newAdminEmail}
+              onChange={(e) => setNewAdminEmail(e.target.value)}
+              placeholder="Invite admin by Google email"
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              Invite
+            </button>
+          </form>
+        </div>
+      )}
+
+      {tab === 'policy' && can('tenant:manage_policy') && (
         <form
           onSubmit={handleSavePolicy}
           className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -282,8 +397,6 @@ export function SettingsUsagePage() {
               { label: 'Records', value: usage.attendanceRecordCount },
               { label: 'Photos', value: usage.photoCount },
               { label: 'Est. Storage', value: formatBytes(usage.estimatedStorageBytes) },
-              { label: 'Est. Reads', value: usage.estimatedFirestoreReads },
-              { label: 'Est. Writes', value: usage.estimatedFirestoreWrites },
             ].map((item) => (
               <div
                 key={item.label}
@@ -295,7 +408,7 @@ export function SettingsUsagePage() {
             ))}
           </div>
           <p className="text-center text-[11px] text-slate-400">
-            App-level estimates only — not authoritative Firebase billing.
+            Live counts for this company. Photos are stored compressed in the database.
           </p>
         </div>
       )}
@@ -336,6 +449,17 @@ export function SettingsUsagePage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(removeTarget)}
+        title={`Remove ${removeTarget?.email ?? ''}?`}
+        description="They lose admin access to this company immediately."
+        confirmLabel="Remove"
+        destructive
+        busy={busy}
+        onConfirm={() => void handleConfirmRemoveAdmin()}
+        onCancel={() => setRemoveTarget(null)}
+      />
 
       <ConfirmDialog
         open={resetOpen}

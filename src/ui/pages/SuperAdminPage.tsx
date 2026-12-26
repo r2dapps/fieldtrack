@@ -1,36 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Building2, LogOut, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import {
-  collection,
-  doc,
-  getDocs,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  arrayUnion,
-  arrayRemove,
-} from 'firebase/firestore';
-import { getFirebaseBundle } from '../../repositories/firebaseClient';
+import { getRoleLabel } from '../../domain/rbac';
+import type { AdminRole, ManagedTenant } from '../../domain/types';
+import { platformRepository, tenantRepository } from '../../repositories';
 import { useApp } from '../../state/AppContext';
 
-interface ManagedTenant {
-  id: string;
-  companyCode: string;
-  companyName: string;
-  appDisplayName: string;
-  primaryColor: string;
-  adminEmails: string[];
-  status: string;
-}
-
-const LOCAL_TENANTS_KEY = 'fieldtrack.superadmin.tenants';
-
+/**
+ * Platform operator console. Everything here goes through the repositories (Cloud Functions
+ * in Firebase mode), never straight to the database: creating a company also has to create
+ * its login code, usage counters and owner invitation, and every change is audit-logged.
+ */
 export function SuperAdminPage() {
   const { signOut } = useApp();
   const navigate = useNavigate();
 
   const [tenants, setTenants] = useState<ManagedTenant[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [companyName, setCompanyName] = useState('');
   const [companyCode, setCompanyCode] = useState('');
@@ -38,100 +24,39 @@ export function SuperAdminPage() {
   const [adminEmailsInput, setAdminEmailsInput] = useState('');
   const [newAdminByTenant, setNewAdminByTenant] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadTenants = async () => {
-    const fb = getFirebaseBundle();
-    if (fb) {
-      const snap = await getDocs(collection(fb.db, 'tenants'));
-      setTenants(
-        snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            companyCode: String(data.companyCode ?? d.id),
-            companyName: String(data.branding?.companyName ?? d.id),
-            appDisplayName: String(data.branding?.appDisplayName ?? data.branding?.companyName ?? d.id),
-            primaryColor: String(data.branding?.primaryColor ?? '#2563eb'),
-            adminEmails: Array.isArray(data.adminEmails) ? data.adminEmails : [],
-            status: String(data.status ?? 'active'),
-          };
-        })
-      );
-      return;
-    }
-
+  const loadTenants = useCallback(async () => {
     try {
-      const raw = window.localStorage.getItem(LOCAL_TENANTS_KEY);
-      setTenants(raw ? (JSON.parse(raw) as ManagedTenant[]) : []);
-    } catch {
-      setTenants([]);
+      setTenants(await platformRepository.listTenants());
+      setPageError(null);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Could not load companies.');
+    } finally {
+      setLoaded(true);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadTenants();
-  }, []);
-
-  const persistLocal = (next: ManagedTenant[]) => {
-    window.localStorage.setItem(LOCAL_TENANTS_KEY, JSON.stringify(next));
-    setTenants(next);
-  };
+  }, [loadTenants]);
 
   const handleCreateTenant = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      const emails = adminEmailsInput
-        .split(',')
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean);
-      const code =
-        companyCode.trim().toUpperCase() ||
-        `${companyName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${Math.floor(10 + Math.random() * 89)}`;
-      const id = `tenant-${code.toLowerCase().replace(/[^a-z0-9-]/g, '')}`;
-
-      const fb = getFirebaseBundle();
-      if (fb) {
-        await setDoc(doc(fb.db, 'tenants', id), {
-          id,
-          companyCode: code,
-          adminEmails: emails,
-          branding: {
-            companyName: companyName.trim(),
-            appDisplayName: companyName.trim(),
-            logoUrl: null,
-            primaryColor,
-            secondaryColor: '#0f172a',
-          },
-          settings: {
-            timezone: 'Asia/Kolkata',
-            lateCutoffMinutes: 570,
-            maxGpsAccuracyMeters: 150,
-            requirePhoneOtpVerification: false,
-            requirePhotoWatermark: true,
-            autoFlagIncompleteAfterHours: 16,
-            retentionDays: 365,
-          },
-          status: 'active',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        await loadTenants();
-      } else {
-        const entry: ManagedTenant = {
-          id,
-          companyCode: code,
-          companyName: companyName.trim(),
-          appDisplayName: companyName.trim(),
-          primaryColor,
-          adminEmails: emails,
-          status: 'active',
-        };
-        persistLocal([entry, ...tenants]);
-      }
-
+      await platformRepository.createTenant({
+        companyName,
+        companyCode: companyCode.trim() || undefined,
+        primaryColor,
+        adminEmails: adminEmailsInput
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean),
+      });
+      await loadTenants();
       setCompanyName('');
       setCompanyCode('');
       setAdminEmailsInput('');
@@ -143,45 +68,33 @@ export function SuperAdminPage() {
     }
   };
 
-  const handleAddAdmin = async (tenantId: string) => {
-    const email = (newAdminByTenant[tenantId] ?? '').trim().toLowerCase();
-    if (!email) return;
-    const fb = getFirebaseBundle();
-    if (fb) {
-      await updateDoc(doc(fb.db, 'tenants', tenantId), {
-        adminEmails: arrayUnion(email),
-        updatedAt: serverTimestamp(),
-      });
+  const runAdminChange = async (work: () => Promise<void>) => {
+    setPageError(null);
+    setBusy(true);
+    try {
+      await work();
       await loadTenants();
-    } else {
-      persistLocal(
-        tenants.map((t) =>
-          t.id === tenantId && !t.adminEmails.includes(email)
-            ? { ...t, adminEmails: [...t.adminEmails, email] }
-            : t
-        )
-      );
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Change failed.');
+    } finally {
+      setBusy(false);
     }
-    setNewAdminByTenant((prev) => ({ ...prev, [tenantId]: '' }));
   };
 
-  const handleRemoveAdmin = async (tenantId: string, email: string) => {
-    const fb = getFirebaseBundle();
-    if (fb) {
-      await updateDoc(doc(fb.db, 'tenants', tenantId), {
-        adminEmails: arrayRemove(email),
-        updatedAt: serverTimestamp(),
-      });
-      await loadTenants();
-    } else {
-      persistLocal(
-        tenants.map((t) =>
-          t.id === tenantId
-            ? { ...t, adminEmails: t.adminEmails.filter((e) => e !== email) }
-            : t
-        )
-      );
-    }
+  const handleAddAdmin = (tenant: ManagedTenant) => {
+    const email = (newAdminByTenant[tenant.id] ?? '').trim().toLowerCase();
+    if (!email) return;
+    // A company has exactly one owner; the first person added to an owner-less company is it.
+    const role: AdminRole = tenant.admins.some((a) => a.role === 'owner') ? 'admin' : 'owner';
+    void runAdminChange(async () => {
+      await tenantRepository.inviteAdmin(tenant.id, email, role);
+      setNewAdminByTenant((prev) => ({ ...prev, [tenant.id]: '' }));
+    });
+  };
+
+  const handleRemoveAdmin = (tenantId: string, email: string) => {
+    if (!window.confirm(`Remove ${email}? They lose access to this company immediately.`)) return;
+    void runAdminChange(() => tenantRepository.removeAdmin(tenantId, email));
   };
 
   return (
@@ -219,7 +132,17 @@ export function SuperAdminPage() {
       </header>
 
       <main className="mx-auto max-w-4xl space-y-4 px-4 py-6">
-        {tenants.length === 0 ? (
+        {pageError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700"
+          >
+            {pageError}
+          </div>
+        )}
+        {!loaded ? (
+          <p className="py-10 text-center text-xs text-slate-400">Loading companies...</p>
+        ) : tenants.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
             <Building2 className="mx-auto h-8 w-8 text-slate-300" />
             <p className="mt-2 text-sm font-medium text-slate-600">No companies yet</p>
@@ -255,16 +178,24 @@ export function SuperAdminPage() {
 
               <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
                 <div className="flex flex-wrap gap-1.5">
-                  {t.adminEmails.map((email) => (
+                  {t.admins.length === 0 && (
+                    <span className="text-xs font-medium text-amber-700">
+                      No owner yet — add one below.
+                    </span>
+                  )}
+                  {t.admins.map((a) => (
                     <span
-                      key={email}
+                      key={`${a.email}-${a.status}`}
                       className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700"
                     >
-                      {email}
+                      <span className="font-semibold">{getRoleLabel(a.role)}</span>
+                      {a.email}
+                      {a.status === 'invited' && <span className="text-amber-700">(invited)</span>}
                       <button
                         type="button"
-                        onClick={() => void handleRemoveAdmin(t.id, email)}
-                        aria-label={`Remove ${email}`}
+                        disabled={busy}
+                        onClick={() => handleRemoveAdmin(t.id, a.email)}
+                        aria-label={`Remove ${a.email}`}
                         className="text-slate-400 hover:text-rose-600"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -279,12 +210,17 @@ export function SuperAdminPage() {
                     onChange={(e) =>
                       setNewAdminByTenant((prev) => ({ ...prev, [t.id]: e.target.value }))
                     }
-                    placeholder="Add admin email..."
+                    placeholder={
+                      t.admins.some((a) => a.role === 'owner')
+                        ? 'Add admin (Google email)...'
+                        : 'Add owner (Google email)...'
+                    }
                     className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
                   />
                   <button
                     type="button"
-                    onClick={() => void handleAddAdmin(t.id)}
+                    disabled={busy}
+                    onClick={() => handleAddAdmin(t)}
                     className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
                   >
                     Add
@@ -339,7 +275,7 @@ export function SuperAdminPage() {
                 required
                 value={adminEmailsInput}
                 onChange={(e) => setAdminEmailsInput(e.target.value)}
-                placeholder="Admin emails (comma-separated)"
+                placeholder="Owner email, then admin emails (comma-separated)"
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
               />
               <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700">

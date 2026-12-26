@@ -26,7 +26,10 @@ const EMPTY_FORM: CreateEmployeeInput = {
 };
 
 export function EmployeesPage() {
-  const { employees, createEmployee, updateEmployee, deleteEmployee } = useApp();
+  const { employees, can, createEmployee, updateEmployee, deleteEmployee } = useApp();
+  const canCreate = can('employees:create');
+  const canEdit = can('employees:edit');
+  const canDelete = can('employees:delete');
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | EmployeeStatus>('all');
@@ -37,6 +40,7 @@ export function EmployeesPage() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -82,7 +86,15 @@ export function EmployeesPage() {
     setSaving(true);
     try {
       if (editingEmployee) {
-        await updateEmployee(editingEmployee.id, form);
+        // Only profile fields are editable; Employee ID and password are never sent here.
+        await updateEmployee(editingEmployee.id, {
+          fullName: form.fullName,
+          email: form.email,
+          phoneNumber: form.phoneNumber,
+          department: form.department,
+          designation: form.designation,
+          assignedZone: form.assignedZone,
+        });
       } else {
         await createEmployee(form);
       }
@@ -96,16 +108,24 @@ export function EmployeesPage() {
 
   const handleToggleStatus = async (employee: Employee) => {
     const nextStatus: EmployeeStatus = employee.status === 'active' ? 'inactive' : 'active';
-    await updateEmployee(employee.id, { status: nextStatus });
+    setPageError(null);
+    try {
+      await updateEmployee(employee.id, { status: nextStatus });
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Unable to change status.');
+    }
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setPageError(null);
     try {
       await deleteEmployee(deleteTarget.id);
-      setDeleteTarget(null);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Unable to delete.');
     } finally {
+      setDeleteTarget(null);
       setDeleting(false);
     }
   };
@@ -114,15 +134,26 @@ export function EmployeesPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold tracking-tight text-slate-900">Team</h1>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-        >
-          <Plus className="h-4 w-4" />
-          Add
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" />
+            Add
+          </button>
+        )}
       </div>
+
+      {pageError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700"
+        >
+          {pageError}
+        </div>
+      )}
 
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -179,13 +210,17 @@ export function EmployeesPage() {
                     >
                       {emp.fullName}
                     </Link>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleStatus(emp)}
-                      title="Toggle status"
-                    >
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleStatus(emp)}
+                        title={emp.status === 'active' ? 'Deactivate (blocks sign-in)' : 'Activate'}
+                      >
+                        <StatusBadge status={emp.status} />
+                      </button>
+                    ) : (
                       <StatusBadge status={emp.status} />
-                    </button>
+                    )}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
                     <span className="tabular-nums">{emp.employeeCode}</span>
@@ -204,22 +239,26 @@ export function EmployeesPage() {
                   >
                     <Clock className="h-4 w-4" />
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => openEdit(emp)}
-                    aria-label={`Edit ${emp.fullName}`}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(emp)}
-                    aria-label={`Delete ${emp.fullName}`}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => openEdit(emp)}
+                      aria-label={`Edit ${emp.fullName}`}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(emp)}
+                      aria-label={`Delete ${emp.fullName}`}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))

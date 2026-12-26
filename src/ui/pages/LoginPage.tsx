@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Building2,
@@ -26,6 +26,8 @@ type AuthMode = 'employee' | 'admin' | 'register' | 'verify_otp';
 
 export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee' | 'admin' }) {
   const {
+    user,
+    loading,
     tenant,
     registerCompany,
     signInAdmin,
@@ -60,8 +62,8 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
     setFormError(null);
     setBusy(true);
     try {
-      await signInEmployee(companyCode, identifier, password);
-      navigate('/field', { replace: true });
+      const signedIn = await signInEmployee(companyCode, identifier, password);
+      navigate(getHomeRouteForRole(signedIn.role), { replace: true });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -145,6 +147,13 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
       setBusy(false);
     }
   };
+
+  // Already signed in: a login page must never be a way to sit in the wrong portal.
+  if (!loading && user && !busy) {
+    return <Navigate to={getHomeRouteForRole(user.role)} replace />;
+  }
+
+  const isPreview = import.meta.env.VITE_BACKEND_MODE !== 'firebase';
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-5 py-10">
@@ -253,14 +262,6 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
                 {busy ? 'Signing in...' : 'Sign In'}
                 <ArrowRight className="h-4 w-4" />
               </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleGoogleLogin()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-              >
-                Continue with Google
-              </button>
               {import.meta.env.VITE_ENABLE_PHONE_OTP === 'true' && (
                 <button
                   type="button"
@@ -325,8 +326,11 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
                 onClick={() => void handleGoogleLogin()}
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60"
               >
-                Continue with Google
+                {isPreview ? 'SuperAdmin Demo (Google stand-in)' : 'Continue with Google'}
               </button>
+              <p className="text-center text-[11px] text-slate-400">
+                Invited owners and admins sign in with the invited Google account.
+              </p>
               <button
                 type="button"
                 onClick={() => {
@@ -498,7 +502,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
         </div>
 
         {/* Preview Quick Fill Chips (hidden when Firebase mode is active) */}
-        {import.meta.env.VITE_BACKEND_MODE !== 'firebase' && (
+        {isPreview && (
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             <button
               type="button"

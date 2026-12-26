@@ -8,7 +8,9 @@ import {
   type ReactNode,
 } from 'react';
 import { computeDashboardMetrics, DEFAULT_TIMEZONE, toTimezoneDateKey } from '../domain/geo';
+import { assertPermission, hasPermission, type Permission } from '../domain/rbac';
 import type {
+  AdminRole,
   AttendanceCorrectionInput,
   AttendanceLog,
   AuditLogEntry,
@@ -21,6 +23,7 @@ import type {
   Employee,
   RegisterCompanyInput,
   Tenant,
+  TenantAdmin,
   TenantBranding,
   TenantSettings,
   TenantUsage,
@@ -43,6 +46,8 @@ interface AppContextValue {
   metrics: DashboardMetrics;
   loading: boolean;
   error: string | null;
+  /** True when the signed-in user's role grants this permission (UI gating only). */
+  can: (permission: Permission) => boolean;
   refreshAll: (explicitUser?: AuthUser | null) => Promise<void>;
   registerCompany: (input: RegisterCompanyInput) => Promise<AuthUser>;
   signInAdmin: (email: string, password: string) => Promise<AuthUser>;
@@ -70,6 +75,9 @@ interface AppContextValue {
   updateBranding: (branding: Partial<TenantBranding>) => Promise<Tenant>;
   updateSettings: (settings: Partial<TenantSettings>) => Promise<Tenant>;
   resetAttendanceData: () => Promise<{ deletedRecords: number }>;
+  listAdmins: () => Promise<TenantAdmin[]>;
+  inviteAdmin: (email: string, role?: AdminRole) => Promise<void>;
+  removeAdmin: (email: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -84,8 +92,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  /**
+   * Loads only what the role is allowed to see. Employees get their own profile and their
+   * own sessions; the company-wide directory, usage and audit log are for owner/admin.
+   * (Asking for more is not just wasteful: the security rules reject the whole request.)
+   */
   const loadTenantScoped = useCallback(async (activeUser: AuthUser | null) => {
-    if (!activeUser || activeUser.role === 'superadmin') {
+    if (!activeUser || activeUser.role === 'superadmin' || !activeUser.tenantId) {
       setTenant(null);
       setEmployees([]);
       setLogs([]);
@@ -94,20 +107,56 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const tenantDoc = await tenantRepository.getTenant(activeUser.tenantId);
-    setTenant(tenantDoc);
+    const { tenantId, role } = activeUser;
+    setTenant(await tenantRepository.getTenant(tenantId));
+
+    if (role === 'employee') {
+      const selfId = activeUser.employeeId ?? activeUser.id;
+      const [self, ownLogs] = await Promise.all([
+        employeeRepository.getEmployeeById(tenantId, selfId),
+        attendanceRepository.listLogs(tenantId, { employeeId: selfId }),
+      ]);
+      setEmployees(self ? [self] : []);
+      setLogs(ownLogs);
+      setUsage(null);
+      setAuditLogs([]);
+      return;
+    }
 
     const [empList, logList, usageDoc, audits] = await Promise.all([
-      employeeRepository.listEmployees(activeUser.tenantId),
-      attendanceRepository.listLogs(activeUser.tenantId),
-      tenantRepository.getUsage(activeUser.tenantId),
-      tenantRepository.listAuditLogs(activeUser.tenantId, 20),
+      employeeRepository.listEmployees(tenantId),
+      attendanceRepository.listLogs(tenantId),
+      hasPermission(role, 'tenant:view_usage')
+        ? tenantRepository.getUsage(tenantId).catch(() => null)
+        : Promise.resolve(null),
+      hasPermission(role, 'tenant:view_audit')
+        ? tenantRepository.listAuditLogs(tenantId, 20)
+        : Promise.resolve([]),
     ]);
     setEmployees(empList);
     setLogs(logList);
     setUsage(usageDoc);
     setAuditLogs(audits);
   }, []);
+
+  const can = useCallback(
+    (permission: Permission) => hasPermission(user?.role, permission),
+    [user?.role]
+  );
+
+  /**
+   * Every action below starts here. It mirrors the server's check so the UI fails fast with
+   * a clear message, and it is the ONLY enforcement in local preview mode. In Firebase mode
+   * the Cloud Functions and security rules remain the real authority.
+   */
+  const requireUser = useCallback(
+    (permission: Permission): AuthUser => {
+      if (!user) throw new Error('Sign in required.');
+      assertPermission(user.role, permission);
+      return user;
+    },
+    [user]
+  );
 
   const refreshAll = useCallback(
     async (explicitUser?: AuthUser | null) => {
@@ -117,6 +166,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ? explicitUser
             : await authRepository.getCurrentUser();
         setUser(activeUser);
+        setError(null);
         await loadTenantScoped(activeUser);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load data.');
@@ -192,6 +242,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     await authRepository.signOut();
     setUser(null);
+    setTenant(null);
     setEmployees([]);
     setLogs([]);
     setUsage(null);
@@ -200,75 +251,79 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const createEmployee = useCallback(
     async (input: CreateEmployeeInput) => {
-      if (!user) throw new Error('Sign in required.');
-      const created = await employeeRepository.createEmployee(user.tenantId, input);
-      await loadTenantScoped(user);
+      const actor = requireUser('employees:create');
+      const created = await employeeRepository.createEmployee(actor.tenantId, input);
+      await loadTenantScoped(actor);
       return created;
     },
-    [user, loadTenantScoped]
+    [requireUser, loadTenantScoped]
   );
 
   const updateEmployee = useCallback(
     async (id: string, input: UpdateEmployeeInput) => {
-      if (!user) throw new Error('Sign in required.');
-      const updated = await employeeRepository.updateEmployee(user.tenantId, id, input);
-      await loadTenantScoped(user);
+      const actor = requireUser('employees:edit');
+      const updated = await employeeRepository.updateEmployee(actor.tenantId, id, input);
+      await loadTenantScoped(actor);
       return updated;
     },
-    [user, loadTenantScoped]
+    [requireUser, loadTenantScoped]
   );
 
   const deleteEmployee = useCallback(
     async (id: string) => {
-      if (!user) throw new Error('Sign in required.');
-      await employeeRepository.deleteEmployee(user.tenantId, id);
-      await loadTenantScoped(user);
+      const actor = requireUser('employees:delete');
+      await employeeRepository.deleteEmployee(actor.tenantId, id);
+      await loadTenantScoped(actor);
     },
-    [user, loadTenantScoped]
+    [requireUser, loadTenantScoped]
   );
 
+  // Employees can only ever punch for themselves: the employee id comes from the session,
+  // never from the caller.
   const checkIn = useCallback(
     async (input: Omit<CheckInInput, 'tenantId'>) => {
-      if (!user) throw new Error('Sign in required.');
+      const actor = requireUser('attendance:clock_self');
       const created = await attendanceRepository.checkIn({
         ...input,
-        tenantId: user.tenantId,
+        employeeId: actor.employeeId ?? actor.id,
+        tenantId: actor.tenantId,
       });
-      await loadTenantScoped(user);
+      await loadTenantScoped(actor);
       return created;
     },
-    [user, loadTenantScoped]
+    [requireUser, loadTenantScoped]
   );
 
   const checkOut = useCallback(
     async (input: Omit<CheckOutInput, 'tenantId'>) => {
-      if (!user) throw new Error('Sign in required.');
+      const actor = requireUser('attendance:clock_self');
       const updated = await attendanceRepository.checkOut({
         ...input,
-        tenantId: user.tenantId,
+        employeeId: actor.employeeId ?? actor.id,
+        tenantId: actor.tenantId,
       });
-      await loadTenantScoped(user);
+      await loadTenantScoped(actor);
       return updated;
     },
-    [user, loadTenantScoped]
+    [requireUser, loadTenantScoped]
   );
 
   const correctAttendance = useCallback(
     async (input: Omit<AttendanceCorrectionInput, 'tenantId'>) => {
-      if (!user) throw new Error('Sign in required.');
+      const actor = requireUser('attendance:correct');
       const updated = await attendanceRepository.correctAttendance({
         ...input,
-        tenantId: user.tenantId,
+        tenantId: actor.tenantId,
       });
-      await loadTenantScoped(user);
+      await loadTenantScoped(actor);
       return updated;
     },
-    [user, loadTenantScoped]
+    [requireUser, loadTenantScoped]
   );
 
   const listDailySummaries = useCallback(
     async (yearMonth: string) => {
-      if (!user) return [];
+      if (!user || !hasPermission(user.role, 'attendance:view_all')) return [];
       return attendanceRepository.listDailySummaries(user.tenantId, yearMonth);
     },
     [user]
@@ -276,7 +331,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const listLogsForDate = useCallback(
     async (date: string, employeeId?: string) => {
-      if (!user) return [];
+      if (!user || !hasPermission(user.role, 'attendance:view_all')) return [];
       return attendanceRepository.listLogs(user.tenantId, {
         date,
         employeeId: employeeId && employeeId !== 'all' ? employeeId : undefined,
@@ -287,30 +342,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateBranding = useCallback(
     async (branding: Partial<TenantBranding>) => {
-      if (!user) throw new Error('Sign in required.');
-      const updated = await tenantRepository.updateBranding(user.tenantId, branding);
+      const actor = requireUser('tenant:manage_branding');
+      const updated = await tenantRepository.updateBranding(actor.tenantId, branding);
       setTenant(updated);
       return updated;
     },
-    [user]
+    [requireUser]
   );
 
   const updateSettings = useCallback(
     async (settings: Partial<TenantSettings>) => {
-      if (!user) throw new Error('Sign in required.');
-      const updated = await tenantRepository.updateSettings(user.tenantId, settings);
+      const actor = requireUser('tenant:manage_policy');
+      const updated = await tenantRepository.updateSettings(actor.tenantId, settings);
       setTenant(updated);
       return updated;
     },
-    [user]
+    [requireUser]
   );
 
   const resetAttendanceData = useCallback(async () => {
-    if (!user) throw new Error('Sign in required.');
-    const res = await tenantRepository.resetAttendanceData(user.tenantId);
-    await loadTenantScoped(user);
+    const actor = requireUser('tenant:reset_data');
+    const res = await tenantRepository.resetAttendanceData(actor.tenantId);
+    await loadTenantScoped(actor);
     return res;
-  }, [user, loadTenantScoped]);
+  }, [requireUser, loadTenantScoped]);
+
+  const listAdmins = useCallback(async () => {
+    const actor = requireUser('tenant:manage_admins');
+    return tenantRepository.listAdmins(actor.tenantId);
+  }, [requireUser]);
+
+  // A company owner can only ever add admins. Assigning an owner is a platform operation.
+  const inviteAdmin = useCallback(
+    async (email: string, role: AdminRole = 'admin') => {
+      const actor = requireUser('tenant:manage_admins');
+      if (role !== 'admin') throw new Error('Only the platform operator can assign a company owner.');
+      await tenantRepository.inviteAdmin(actor.tenantId, email, role);
+    },
+    [requireUser]
+  );
+
+  const removeAdmin = useCallback(
+    async (email: string) => {
+      const actor = requireUser('tenant:manage_admins');
+      await tenantRepository.removeAdmin(actor.tenantId, email);
+    },
+    [requireUser]
+  );
 
   const metrics = useMemo(() => {
     const tz = tenant?.settings.timezone ?? DEFAULT_TIMEZONE;
@@ -328,6 +406,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       metrics,
       loading,
       error,
+      can,
       refreshAll,
       registerCompany,
       signInAdmin,
@@ -347,6 +426,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateBranding,
       updateSettings,
       resetAttendanceData,
+      listAdmins,
+      inviteAdmin,
+      removeAdmin,
     }),
     [
       user,
@@ -358,6 +440,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       metrics,
       loading,
       error,
+      can,
       refreshAll,
       registerCompany,
       signInAdmin,
@@ -377,6 +460,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateBranding,
       updateSettings,
       resetAttendanceData,
+      listAdmins,
+      inviteAdmin,
+      removeAdmin,
     ]
   );
 

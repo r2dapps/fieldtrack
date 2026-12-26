@@ -2,18 +2,21 @@ import type {
   AttendanceRepository,
   AuthRepository,
   EmployeeRepository,
+  PlatformRepository,
   TenantRepository,
 } from './contracts';
 import {
   FirebaseAttendanceRepository,
   FirebaseAuthRepository,
   FirebaseEmployeeRepository,
+  FirebasePlatformRepository,
   FirebaseTenantRepository,
 } from './firebaseAdapter';
 import {
   LocalAttendanceRepository,
   LocalAuthRepository,
   LocalEmployeeRepository,
+  LocalPlatformRepository,
   LocalTenantRepository,
 } from './localStorageAdapter';
 
@@ -38,5 +41,9 @@ export const employeeRepository: EmployeeRepository = USE_FIREBASE
 export const attendanceRepository: AttendanceRepository = USE_FIREBASE
   ? new FirebaseAttendanceRepository()
   : new LocalAttendanceRepository();
+
+export const platformRepository: PlatformRepository = USE_FIREBASE
+  ? new FirebasePlatformRepository()
+  : new LocalPlatformRepository();
 
 export const isLocalPreviewMode = !USE_FIREBASE;

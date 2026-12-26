@@ -18,6 +18,7 @@ import {
 } from '../../domain/geo';
 import type { AttendanceLog, DailySummary } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
+import { PhotoThumb } from '../components/PhotoThumb';
 import { StatusBadge } from '../components/StatusBadge';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -240,11 +241,7 @@ export function AttendanceCalendarPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
                       {log.checkInPhoto?.previewUrl ? (
-                        <img
-                          src={log.checkInPhoto.watermarkPreviewUrl ?? log.checkInPhoto.previewUrl}
-                          alt="In selfie"
-                          className="h-10 w-10 shrink-0 rounded-lg object-cover"
-                        />
+                        <PhotoThumb photo={log.checkInPhoto} alt="In selfie" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
                       ) : (
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-400">
                           <Camera className="h-4 w-4" />
@@ -267,13 +264,7 @@ export function AttendanceCalendarPage() {
 
                     <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
                       {log.checkOutPhoto?.previewUrl ? (
-                        <img
-                          src={
-                            log.checkOutPhoto.watermarkPreviewUrl ?? log.checkOutPhoto.previewUrl
-                          }
-                          alt="Out selfie"
-                          className="h-10 w-10 shrink-0 rounded-lg object-cover"
-                        />
+                        <PhotoThumb photo={log.checkOutPhoto} alt="Out selfie" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
                       ) : (
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-400">
                           <Camera className="h-4 w-4" />

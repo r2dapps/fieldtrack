@@ -39,6 +39,36 @@ export interface Tenant {
   updatedAt: string;
 }
 
+export type AdminRole = 'owner' | 'admin';
+
+/** A person who administers a company: already active, or invited and not yet signed in. */
+export interface TenantAdmin {
+  email: string;
+  role: AdminRole;
+  status: 'active' | 'invited';
+  uid: string | null;
+  displayName: string | null;
+}
+
+/** A company as seen by the platform operator (SuperAdmin). */
+export interface ManagedTenant {
+  id: string;
+  companyCode: string;
+  companyName: string;
+  primaryColor: string;
+  status: string;
+  createdAt: string | null;
+  admins: TenantAdmin[];
+}
+
+export interface CreateTenantInput {
+  companyName: string;
+  companyCode?: string;
+  primaryColor?: string;
+  /** First email becomes the owner, the rest become admins. */
+  adminEmails: string[];
+}
+
 export interface AuthUser {
   id: string;
   tenantId: string;

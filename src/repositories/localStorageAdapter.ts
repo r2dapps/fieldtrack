@@ -6,6 +6,8 @@ import {
   toTimezoneDateKey,
 } from '../domain/geo';
 import type {
+  AdminRole,
+  AttendancePhotoMeta,
   AttendanceCorrectionInput,
   AttendanceFilter,
   AttendanceLog,
@@ -14,10 +16,13 @@ import type {
   CheckInInput,
   CheckOutInput,
   CreateEmployeeInput,
+  CreateTenantInput,
   DailySummary,
   Employee,
+  ManagedTenant,
   RegisterCompanyInput,
   Tenant,
+  TenantAdmin,
   TenantBranding,
   TenantSettings,
   TenantUsage,
@@ -39,6 +44,7 @@ import type {
   AttendanceRepository,
   AuthRepository,
   EmployeeRepository,
+  PlatformRepository,
   TenantRepository,
 } from './contracts';
 import {
@@ -177,6 +183,12 @@ function bumpUsage(
   writeJson(KEYS.usage, map);
 }
 
+/** Who is performing the current action (local preview keeps the session in localStorage). */
+function currentActor(): Pick<AuditLogEntry, 'actorUid' | 'actorRole'> {
+  const user = readJson<AuthUser | null>(KEYS.auth, null);
+  return { actorUid: user?.id ?? 'system', actorRole: user?.role ?? 'owner' };
+}
+
 function appendAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): void {
   const existing = readJson<AuditLogEntry[] | null>(KEYS.audit, null) ?? createSeedAuditLogs();
   const next: AuditLogEntry = {
@@ -247,8 +259,7 @@ export class LocalTenantRepository implements TenantRepository {
     bumpUsage(tenantId, { estimatedFirestoreWrites: 1 });
     appendAudit({
       tenantId,
-      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'system',
-      actorRole: 'owner',
+      ...currentActor(),
       action: 'BRANDING_UPDATED',
       targetType: 'tenant',
       targetId: tenantId,
@@ -325,14 +336,171 @@ export class LocalTenantRepository implements TenantRepository {
 
     appendAudit({
       tenantId,
-      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'system',
-      actorRole: 'owner',
+      ...currentActor(),
       action: 'ATTENDANCE_RESET',
       targetType: 'tenant',
       targetId: tenantId,
       summary: `Cleared ${deletedRecords} tenant attendance records.`,
     });
     return { deletedRecords };
+  }
+
+  async listAdmins(tenantId: string): Promise<TenantAdmin[]> {
+    return loadCredentials()
+      .filter((c) => c.tenantId === tenantId && c.role !== 'employee')
+      .map((c) => ({
+        email: c.email,
+        role: c.role as AdminRole,
+        status: 'active' as const,
+        uid: c.userId,
+        displayName: c.displayName,
+      }))
+      .sort((a, b) => (a.role === b.role ? a.email.localeCompare(b.email) : a.role === 'owner' ? -1 : 1));
+  }
+
+  /**
+   * Local preview has no real Google sign-in, so an "invite" simply creates an admin login
+   * that uses the demo password. In Firebase mode the invite is accepted on Google sign-in.
+   */
+  async inviteAdmin(tenantId: string, email: string, role: AdminRole): Promise<void> {
+    const clean = normalizeEmail(email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) throw new Error('A valid email address is required.');
+    if (!loadTenants().some((t) => t.id === tenantId)) throw new Error('Company not found.');
+    const creds = loadCredentials();
+    if (creds.some((c) => c.email && normalizeEmail(c.email) === clean)) {
+      throw new Error(`${clean} already belongs to a company account.`);
+    }
+    if (role === 'owner' && creds.some((c) => c.tenantId === tenantId && c.role === 'owner')) {
+      throw new Error('This company already has an owner. Remove them first.');
+    }
+    writeJson(KEYS.credentials, [
+      ...creds,
+      {
+        tenantId,
+        userId: genId('admin'),
+        role,
+        displayName: clean.split('@')[0],
+        email: clean,
+        employeeId: null,
+        employeeCode: null,
+        phoneNumber: null,
+        passwordHash: previewHash(ADMIN_DEMO_PASSWORD),
+      } satisfies StoredCredential,
+    ]);
+    appendAudit({
+      tenantId,
+      ...currentActor(),
+      action: 'ADMIN_INVITED',
+      targetType: 'member',
+      targetId: clean,
+      summary: `Invited ${clean} as ${role}`,
+    });
+  }
+
+  async removeAdmin(tenantId: string, email: string): Promise<void> {
+    const clean = normalizeEmail(email);
+    const actor = readJson<AuthUser | null>(KEYS.auth, null);
+    const creds = loadCredentials();
+    const target = creds.find(
+      (c) => c.tenantId === tenantId && c.role !== 'employee' && normalizeEmail(c.email) === clean
+    );
+    if (!target) throw new Error('No such admin in this company.');
+    if (target.userId === actor?.id) throw new Error('You cannot remove your own access.');
+    if (target.role === 'owner' && actor?.role !== 'superadmin') {
+      throw new Error('Only the platform operator can remove a company owner.');
+    }
+    writeJson(KEYS.credentials, creds.filter((c) => c !== target));
+    appendAudit({
+      tenantId,
+      ...currentActor(),
+      action: 'ADMIN_REMOVED',
+      targetType: 'member',
+      targetId: clean,
+      summary: `Removed admin access for ${clean}`,
+    });
+  }
+}
+
+function makeLocalTenant(companyName: string, companyCode: string, ownerUid: string, primaryColor: string, timezone: string): Tenant {
+  const now = new Date().toISOString();
+  return {
+    id: genId('tenant'),
+    companyCode,
+    ownerUid,
+    branding: {
+      appDisplayName: companyName,
+      companyName,
+      logoUrl: null,
+      primaryColor,
+      secondaryColor: '#0f172a',
+    },
+    settings: {
+      timezone,
+      lateCutoffMinutes: 570,
+      maxGpsAccuracyMeters: 150,
+      requirePhoneOtpVerification: false,
+      requirePhotoWatermark: true,
+      autoFlagIncompleteAfterHours: 16,
+      retentionDays: 365,
+    },
+    status: 'active',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function makeLocalCompanyCode(companyName: string): string {
+  const prefix = companyName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4).padEnd(4, 'X');
+  return `${prefix}-${Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0')}`;
+}
+
+export class LocalPlatformRepository implements PlatformRepository {
+  async listTenants(): Promise<ManagedTenant[]> {
+    const tenantRepo = new LocalTenantRepository();
+    return Promise.all(
+      loadTenants().map(async (t) => ({
+        id: t.id,
+        companyCode: t.companyCode,
+        companyName: t.branding.companyName,
+        primaryColor: t.branding.primaryColor,
+        status: t.status,
+        createdAt: t.createdAt,
+        admins: await tenantRepo.listAdmins(t.id),
+      }))
+    );
+  }
+
+  async createTenant(input: CreateTenantInput): Promise<{ tenantId: string; companyCode: string }> {
+    const companyName = input.companyName.trim();
+    if (companyName.length < 2) throw new Error('Company name is required.');
+    const emails = Array.from(new Set(input.adminEmails.map(normalizeEmail).filter(Boolean)));
+    if (emails.length === 0) throw new Error('At least one owner email is required.');
+
+    const tenants = loadTenants();
+    const companyCode =
+      input.companyCode?.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '') ||
+      makeLocalCompanyCode(companyName);
+    if (tenants.some((t) => t.companyCode.toUpperCase() === companyCode)) {
+      throw new Error('Company code is already in use.');
+    }
+    const taken = loadCredentials();
+    const clash = emails.find((e) => taken.some((c) => c.email && normalizeEmail(c.email) === e));
+    if (clash) throw new Error(`${clash} already belongs to a company account.`);
+
+    const tenant = makeLocalTenant(
+      companyName,
+      companyCode,
+      '',
+      input.primaryColor && !validateHexColor(input.primaryColor) ? input.primaryColor : '#2563eb',
+      DEFAULT_TIMEZONE
+    );
+    writeJson(KEYS.tenants, [tenant, ...tenants]);
+
+    const tenantRepo = new LocalTenantRepository();
+    for (const [index, email] of emails.entries()) {
+      await tenantRepo.inviteAdmin(tenant.id, email, index === 0 ? 'owner' : 'admin');
+    }
+    return { tenantId: tenant.id, companyCode };
   }
 }
 
@@ -354,38 +522,15 @@ export class LocalAuthRepository implements AuthRepository {
       throw new Error('An account with this email already exists.');
     }
 
-    const now = new Date().toISOString();
-    const tenantId = genId('tenant');
     const ownerUid = genId('admin');
-
-    const tenant: Tenant = {
-      id: tenantId,
-      companyCode: `${input.companyName
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '')
-        .slice(0, 4)
-        .padEnd(4, 'X')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    const tenant = makeLocalTenant(
+      input.companyName.trim(),
+      makeLocalCompanyCode(input.companyName),
       ownerUid,
-      branding: {
-        appDisplayName: input.companyName.trim(),
-        companyName: input.companyName.trim(),
-        logoUrl: null,
-        primaryColor: '#2563eb',
-        secondaryColor: '#0f172a',
-      },
-      settings: {
-        timezone: input.timezone || DEFAULT_TIMEZONE,
-        lateCutoffMinutes: 570,
-        maxGpsAccuracyMeters: 150,
-        requirePhoneOtpVerification: false,
-        requirePhotoWatermark: true,
-        autoFlagIncompleteAfterHours: 16,
-        retentionDays: 365,
-      },
-      status: 'active',
-      createdAt: now,
-      updatedAt: now,
-    };
+      '#2563eb',
+      input.timezone || DEFAULT_TIMEZONE
+    );
+    const tenantId = tenant.id;
 
     const tenants = loadTenants();
     writeJson(KEYS.tenants, [tenant, ...tenants]);
@@ -433,11 +578,12 @@ export class LocalAuthRepository implements AuthRepository {
 
   async signInAdmin(email: string, password: string): Promise<AuthUser> {
     const cleanEmail = normalizeEmail(email);
-    const cred = loadCredentials().find(
-      (c) => (c.role === 'owner' || c.role === 'admin') && normalizeEmail(c.email) === cleanEmail
-    );
+    const cred = loadCredentials().find((c) => c.email && normalizeEmail(c.email) === cleanEmail);
     if (!cred || cred.passwordHash !== previewHash(password)) {
       throw new Error('Invalid email or password.');
+    }
+    if (cred.role === 'employee') {
+      throw new Error('This is an employee account. Use the Employee Portal to sign in.');
     }
     const user: AuthUser = {
       id: cred.userId,
@@ -459,10 +605,10 @@ export class LocalAuthRepository implements AuthRepository {
   async signInWithGoogle(): Promise<AuthUser> {
     const user: AuthUser = {
       id: 'superadmin-local',
-      tenantId: DEFAULT_TENANT_ID,
+      tenantId: '',
       role: 'superadmin',
       displayName: 'Platform SuperAdmin',
-      email: ADMIN_DEMO_EMAIL,
+      email: 'superadmin@fieldtrack.app',
       phoneNumber: null,
       provider: 'google',
       employeeId: null,
@@ -688,8 +834,7 @@ export class LocalEmployeeRepository implements EmployeeRepository {
     });
     appendAudit({
       tenantId,
-      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
-      actorRole: 'admin',
+      ...currentActor(),
       action: 'EMPLOYEE_CREATED',
       targetType: 'employee',
       targetId: id,
@@ -754,8 +899,7 @@ export class LocalEmployeeRepository implements EmployeeRepository {
     writeJson(KEYS.credentials, next);
     appendAudit({
       tenantId,
-      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
-      actorRole: 'admin',
+      ...currentActor(),
       action: 'EMPLOYEE_PASSWORD_RESET',
       targetType: 'employee',
       targetId: id,
@@ -778,8 +922,7 @@ export class LocalEmployeeRepository implements EmployeeRepository {
     bumpUsage(tenantId, { estimatedFirestoreWrites: 2 });
     appendAudit({
       tenantId,
-      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
-      actorRole: 'admin',
+      ...currentActor(),
       action: 'EMPLOYEE_DELETED',
       targetType: 'employee',
       targetId: id,
@@ -834,6 +977,10 @@ export class LocalAttendanceRepository implements AttendanceRepository {
         (l) => l.tenantId === tenantId && l.employeeId === employeeId && l.checkOutAt === null
       ) ?? null
     );
+  }
+
+  async getFullPhoto(_tenantId: string, photo: AttendancePhotoMeta): Promise<string> {
+    return photo.watermarkPreviewUrl ?? photo.previewUrl;
   }
 
   async checkIn(input: CheckInInput): Promise<AttendanceLog> {
@@ -1026,8 +1173,7 @@ export class LocalAttendanceRepository implements AttendanceRepository {
     writeJson(KEYS.attendance, next);
     appendAudit({
       tenantId: input.tenantId,
-      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
-      actorRole: 'admin',
+      ...currentActor(),
       action: 'ATTENDANCE_CORRECTED',
       targetType: 'attendance_session',
       targetId: current.id,
@@ -1041,3 +1187,4 @@ export const defaultAuthRepository: AuthRepository = new LocalAuthRepository();
 export const defaultTenantRepository: TenantRepository = new LocalTenantRepository();
 export const defaultEmployeeRepository: EmployeeRepository = new LocalEmployeeRepository();
 export const defaultAttendanceRepository: AttendanceRepository = new LocalAttendanceRepository();
+export const defaultPlatformRepository: PlatformRepository = new LocalPlatformRepository();
