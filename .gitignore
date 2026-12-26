@@ -34,3 +34,6 @@ qa/out/
 # Test logins created by scripts/provision_company.py
 qa/credentials.local.json
 *.local.json
+
+# Tester hand-over pack (APK + guides that contain passwords)
+handover/

@@ -212,7 +212,11 @@ export function EmployeesPage() {
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="divide-y divide-slate-100">
           {filtered.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs text-slate-400">No matches</div>
+            <div className="px-4 py-10 text-center text-xs text-slate-500">
+              {employees.length === 0
+                ? 'No employees yet. Tap "Add employee" to create the first one.'
+                : 'No employee matches this search.'}
+            </div>
           ) : (
             filtered.map((emp) => (
               <div key={emp.id} className="flex items-center gap-2 pr-3 transition-colors hover:bg-slate-50">

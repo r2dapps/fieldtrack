@@ -28,6 +28,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
   sum,
   Timestamp,
   where,
@@ -46,6 +47,7 @@ import { blobToJpegDataUrl } from '../domain/image';
 import { isUserRole } from '../domain/rbac';
 import type {
   AdminRole,
+  CompanyUsage,
   AttendanceCorrectionInput,
   AttendanceFilter,
   AttendanceLog,
@@ -99,6 +101,7 @@ const DEFAULT_SETTINGS: TenantSettings = {
   maxGpsAccuracyMeters: 150,
   requirePhoneOtpVerification: false,
   requirePhotoWatermark: true,
+  requireAppCheckIn: false,
   autoFlagIncompleteAfterHours: 16,
   retentionDays: 365,
 };
@@ -295,6 +298,16 @@ function mapAttendanceDoc(raw: DocumentData, id: string): AttendanceLog {
   };
 }
 
+/** Mirrors the security rules, so the employee gets a clear reason instead of "permission denied". */
+function assertLocationAllowed(location: GeoPoint, settings: TenantSettings | undefined) {
+  if (location.isMockSuspected) {
+    throw new Error('Fake GPS detected. Turn off mock-location apps and try again.');
+  }
+  if (settings?.requireAppCheckIn && location.source !== 'android_app') {
+    throw new Error('Your company only accepts attendance from the FieldTrack Android app. Open the app to check in or out.');
+  }
+}
+
 function cleanLocation(location: GeoPoint) {
   return {
     latitude: location.latitude,
@@ -303,6 +316,8 @@ function cleanLocation(location: GeoPoint) {
     addressLabel: (location.addressLabel ?? '').slice(0, 160),
     capturedAt: location.capturedAt,
     isMockSuspected: location.isMockSuspected === true,
+    source: location.source === 'android_app' ? 'android_app' : 'browser',
+    integrityFlags: (location.integrityFlags ?? []).slice(0, 8).map((f) => String(f).slice(0, 40)),
   };
 }
 
@@ -654,6 +669,19 @@ export class FirebaseTenantRepository implements TenantRepository {
     };
   }
 
+  async reportUsage(tenantId: string): Promise<void> {
+    const { db } = requireFirebase();
+    const usage = await this.getUsage(tenantId);
+    await setDoc(doc(db, 'tenant_usage', tenantId), {
+      tenantId,
+      employeeCount: usage.employeeCount,
+      attendanceRecordCount: usage.attendanceRecordCount,
+      photoCount: usage.photoCount,
+      photoBytes: usage.estimatedStorageBytes,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   async listAuditLogs(tenantId: string, maxRows = 25): Promise<AuditLogEntry[]> {
     const { db } = requireFirebase();
     const snap = await getDocs(
@@ -782,6 +810,24 @@ export class FirebaseTenantRepository implements TenantRepository {
 // --------------------------------------------------------------------------- platform
 
 export class FirebasePlatformRepository implements PlatformRepository {
+  async listUsage(): Promise<CompanyUsage[]> {
+    const { db } = requireFirebase();
+    const snap = await getDocs(query(collection(db, 'tenant_usage'), limit(300))).catch((err) => {
+      throw friendlyError(err, 'Could not load usage.');
+    });
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        tenantId: d.id,
+        employeeCount: Number(data.employeeCount ?? 0),
+        attendanceRecordCount: Number(data.attendanceRecordCount ?? 0),
+        photoCount: Number(data.photoCount ?? 0),
+        photoBytes: Number(data.photoBytes ?? 0),
+        updatedAt: data.updatedAt ? toIso(data.updatedAt) : null,
+      };
+    });
+  }
+
   async listTenants(): Promise<ManagedTenant[]> {
     const { db } = requireFirebase();
     const [tenants, admins, invites] = await Promise.all([
@@ -1247,6 +1293,7 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
     const tenantId = input.tenantId;
     const tenant = tenantCache.get(tenantId) ?? (await new FirebaseTenantRepository().getTenant(tenantId));
     if (!tenant) throw new Error('Company not found.');
+    assertLocationAllowed(input.location, tenant.settings);
     if (input.location.accuracyMeters > tenant.settings.maxGpsAccuracyMeters) {
       throw new Error(
         `GPS accuracy (±${Math.round(input.location.accuracyMeters)}m) exceeds the limit (±${tenant.settings.maxGpsAccuracyMeters}m). Move outdoors and tap Locate again.`
@@ -1324,6 +1371,10 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
     if (!current.exists()) throw new Error('Active session not found.');
     const session = current.data();
     if (session.checkOutAt) throw new Error('Session is already checked out.');
+    assertLocationAllowed(
+      input.location,
+      (tenantCache.get(tenantId) ?? (await new FirebaseTenantRepository().getTenant(tenantId)))?.settings
+    );
 
     const { full, thumb } = await encodeSelfie(input.photo);
     const photoRef = doc(db, 'tenants', tenantId, 'attendance_photos', `${input.sessionId}_out`);

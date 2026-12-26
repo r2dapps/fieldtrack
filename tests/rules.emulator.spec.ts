@@ -294,6 +294,29 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
       await denied(getDoc(doc(db, `tenants/${T1}/attendance_photos/x_in`)));
     });
 
+    it('sees only the usage totals a company reports about itself', async () => {
+      const usage = (tenantId: string, extra: Record<string, unknown> = {}) => ({
+        tenantId,
+        employeeCount: 3,
+        attendanceRecordCount: 10,
+        photoCount: 20,
+        photoBytes: 400000,
+        updatedAt: serverTimestamp(),
+        ...extra,
+      });
+      await allowed(setDoc(doc(as(OWNER), `tenant_usage/${T1}`), usage(T1)));
+      await allowed(setDoc(doc(as(ADMIN), `tenant_usage/${T1}`), usage(T1, { employeeCount: 4 })));
+      await allowed(getDocs(collection(as(SUPER), 'tenant_usage')));
+      // Not for another company, not by employees or the operator, and only the known numbers.
+      await denied(setDoc(doc(as(OWNER), `tenant_usage/${T2}`), usage(T2)));
+      await denied(setDoc(doc(as(EMP), `tenant_usage/${T1}`), usage(T1)));
+      await denied(setDoc(doc(as(SUPER), `tenant_usage/${T1}`), usage(T1)));
+      await denied(setDoc(doc(as(OWNER), `tenant_usage/${T1}`), usage(T1, { note: 'x' })));
+      await denied(setDoc(doc(as(OWNER), `tenant_usage/${T1}`), usage(T1, { photoBytes: -1 })));
+      await denied(getDocs(collection(as(OWNER), 'tenant_usage')));
+      await denied(getDoc(doc(as(EMP), `tenant_usage/${T1}`)));
+    });
+
     it('cannot be self-appointed: platform_admins is not writable from any client', async () => {
       await denied(setDoc(doc(as(OWNER), `platform_admins/${OWNER.email}`), { a: 1 }));
       await denied(setDoc(doc(as(SUPER), 'platform_admins/friend@x.test'), { a: 1 }));
@@ -535,9 +558,26 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
       await denied(checkInBatch(emp, { sessionId: 's1', skipMarker: true }));
       await denied(checkInBatch(emp, { sessionId: 's1', session: { checkInLocation: { ...LOCATION, accuracyMeters: 900 } } }));
       await denied(checkInBatch(emp, { sessionId: 's1', session: { checkInLocation: { ...LOCATION, latitude: 123 } } }));
+      await denied(checkInBatch(emp, { sessionId: 's1', session: { checkInLocation: { ...LOCATION, isMockSuspected: true } } }));
+      await denied(checkInBatch(emp, { sessionId: 's1', session: { checkInLocation: { ...LOCATION, source: 'made_up' } } }));
       await denied(checkInBatch(emp, { sessionId: 's1', session: { sessionStatus: 'completed' } }));
       await denied(checkInBatch(emp, { sessionId: 's1', session: { correctionCount: 3 } }));
       await denied(checkInBatch(emp, { sessionId: 's1', session: { checkInPhoto: null } }));
+    });
+
+    it('when the company requires the Android app, browser check-ins and check-outs are refused', async () => {
+      const emp = as(EMP);
+      await allowed(checkInBatch(emp, { sessionId: 's1' })); // from a browser, before the policy
+      await allowed(
+        updateDoc(doc(as(OWNER), `tenants/${T1}`), { settings: { ...SETTINGS, requireAppCheckIn: true }, updatedAt: 'now' })
+      );
+      await denied(checkOutBatch(emp, 's1'));
+      await denied(checkOutBatch(emp, 's1', { checkOutLocation: { ...LOCATION, source: 'android_app', isMockSuspected: true } }));
+      await allowed(checkOutBatch(emp, 's1', { checkOutLocation: { ...LOCATION, source: 'android_app' } }));
+
+      await denied(checkInBatch(emp, { sessionId: 's2' }));
+      await denied(checkInBatch(emp, { sessionId: 's2', session: { checkInLocation: { ...LOCATION, source: 'browser' } } }));
+      await allowed(checkInBatch(emp, { sessionId: 's2', session: { checkInLocation: { ...LOCATION, source: 'android_app' } } }));
     });
 
     it('refuses punching for someone else, for another company, or by a manager', async () => {

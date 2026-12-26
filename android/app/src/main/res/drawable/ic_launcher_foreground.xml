@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FieldTrack map pin, the same shape as public/favicon.svg, inside the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="1.5" android:scaleY="1.5" android:translateX="6" android:translateY="4.5">
+        <path android:fillColor="#FFFFFF" android:pathData="M32 16c-7.18 0-13 5.82-13 13 0 9.75 13 21 13 21s13-11.25 13-21c0-7.18-5.82-13-13-13zm0 17.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z" />
+    </group>
+</vector>

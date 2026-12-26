@@ -119,6 +119,7 @@ The `--creds` run writes one test employee and one attendance record into that c
 | `platform_admins/{email}` | SuperAdmin list. Console-only. |
 | `users/{uid}` | The role record: `tenantId`, `role`, `employeeId`. Every rule reads it. Deleting it revokes access at once. |
 | `admin_invites/{email}` | Pending owner/admin invitations. |
+| `tenant_usage/{tenantId}` | Usage totals (counts and photo bytes only) that a company's owner/admin session publishes a few times a day. The only company data the SuperAdmin can read; shown in the "Firebase usage" panel of the console. |
 | `company_codes/{CODE}` | Reserves company codes; public lookup for employee login. |
 | `login_identifiers/{tenant}:code:{ID}` / `:phone:{number}` | Maps Employee ID / mobile to a login. Fetch-by-key only, never listable. |
 | `tenants/{id}` | Company profile, branding, policy. |
@@ -186,15 +187,66 @@ When storage fills up, writes fail until data is removed (**Settings → Reset a
 or deleting old `attendance_photos` documents in the Console). Daily read/write quotas are
 not a concern at these sizes.
 
-## 6. Android APK (Capacitor)
+## 6. Android app (Capacitor)
+
+The Android project lives in `android/`. It wraps the same web app and adds one piece of
+native code, `SecureLocationPlugin.java`, which reads the position for check-in / check-out.
+
+### Location you can trust
+
+| Protection | Where |
+|---|---|
+| Fake-GPS (mock location) fixes are detected by Android and refused | native plugin + `firestore.rules` |
+| Emulators are refused in release builds | native plugin |
+| Rooted phone / developer options are recorded on the attendance record | native plugin, shown in Logs |
+| Check-in time is the server's clock, never the phone's | `firestore.rules` |
+| Selfie is taken live in the app (no gallery) with time + GPS stamped on it | camera screen |
+| GPS accuracy must be within the company limit | `firestore.rules` |
+| Optional: refuse all check-ins from browsers | Settings → Policy → "Check-in only from the Android app" |
+
+A browser can be told to report any position, so turn the last option on for real use.
+
+**Limits.** Without a server (Spark plan) the phone itself reports whether its GPS is fake.
+That stops fake-GPS apps on normal phones. It does not stop a skilled person with a rooted
+phone that hides the mock flag, or someone who writes their own program against Firestore
+with a valid employee password. Closing that gap needs Play Integrity verified by a server
+(Firebase App Check helps; full verification needs the paid plan).
+
+### Photo, camera and device behaviour
+
+- **Stamp on the photo** (`src/domain/image.ts`): map, place name, postal address, latitude,
+  longitude, date/time with GMT offset, and the event / employee / company / accuracy line.
+  - The address comes from the phone's own geocoder (`SecureLocationPlugin.reverseGeocode`):
+    Android app only. On the website the stamp shows the zone name and coordinates.
+  - The map comes from OpenStreetMap's public tile server (`src/domain/mapThumb.ts`): no key,
+    no billing. Loading it tells that server roughly where the phone is. Set
+    `MAP_ON_PHOTOS = false` to turn it off. For many users, move to a paid tile provider
+    (the public server is not meant for heavy app traffic).
+  - No address or map (offline, lookup too slow): the photo is still stamped with coordinates.
+- **Camera modes** (`GeoCameraModal.tsx`): Selfie, Back, or Both (back camera first, then the
+  selfie, which is placed in the top-left corner). A flip button switches front/back. The
+  last choice is remembered on the phone.
+- **Portrait only**: locked in `AndroidManifest.xml` for the app. A website cannot stop a
+  browser rotating, so a phone held sideways sees a "Turn your phone upright" notice
+  (`DeviceGuards.tsx`). Tablets and desktops are not restricted.
+- **Screen stays on** while the app is open: `FLAG_KEEP_SCREEN_ON` in `MainActivity`, Screen
+  Wake Lock API on the web (not available in every browser).
+- **Permissions in the APK**: Internet, Camera, Precise + Approximate location. Nothing else.
+  Each is asked for the first time it is needed; a blocked one shows what to allow, with an
+  "Open settings" button for the camera.
+- **Icon and launch screen** are vector drawables in `android/app/src/main/res/drawable`
+  (the pin from `public/favicon.svg` on brand blue).
+
+### Build
+
+Requirements: Node 24+, JDK 21, Android SDK platform 37.
 
 ```bash
+# .env.local must hold the Firebase values with VITE_BACKEND_MODE=firebase
 CAPACITOR_BUILD=true npm run build
-npx cap add android      # one time
 npx cap sync android
-npx cap open android
+cd android && ./gradlew assembleDebug      # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Required permissions in `android/app/src/main/AndroidManifest.xml`: `CAMERA`,
-`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `INTERNET`. No background location is
-requested; GPS is captured only at check-in and check-out.
+Google sign-in uses a browser popup and does not work inside the Android app; use email +
+password logins there. The platform console stays on the web.

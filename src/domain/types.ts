@@ -24,6 +24,8 @@ export interface TenantSettings {
   maxGpsAccuracyMeters: number; // e.g., 100
   requirePhoneOtpVerification: boolean;
   requirePhotoWatermark: boolean;
+  /** Refuse check-in/out from browsers: only the Android app, which detects fake GPS. */
+  requireAppCheckIn?: boolean;
   autoFlagIncompleteAfterHours: number; // e.g., 16
   retentionDays: number; // e.g., 365
 }
@@ -108,6 +110,10 @@ export interface GeoPoint {
   addressLabel: string;
   capturedAt: string; // Client ISO timestamp
   isMockSuspected?: boolean;
+  /** 'android_app' fixes are checked for fake GPS by native code; 'browser' fixes are not. */
+  source?: 'android_app' | 'browser';
+  /** Warning signs reported by the Android app (e.g. 'developer_options', 'rooted'). */
+  integrityFlags?: string[];
 }
 
 export interface AttendancePhotoMeta {
@@ -153,6 +159,20 @@ export interface DailySummary {
   incompleteCount: number;
   lateCount: number;
   updatedAt: string;
+}
+
+/**
+ * Usage numbers a company's own admin session reports for the platform operator. The
+ * operator cannot read a company's employees, attendance or photos, only these totals.
+ */
+export interface CompanyUsage {
+  tenantId: string;
+  employeeCount: number;
+  attendanceRecordCount: number;
+  photoCount: number;
+  photoBytes: number;
+  /** When the company last reported, or null if it never has. */
+  updatedAt: string | null;
 }
 
 export interface TenantUsage {

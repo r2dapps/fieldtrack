@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Briefcase,
+  Building2,
+  CalendarDays,
   Camera,
+  ChevronRight,
   Clock,
   Crosshair,
   ExternalLink,
+  Hash,
   History,
   LogOut,
   Mail,
   MapPin,
   Phone,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import {
@@ -19,10 +25,12 @@ import {
   formatDate,
   formatDuration,
   formatTime,
+  toLocalDateKey,
 } from '../../domain/geo';
-import type { CapturedPhotoPayload, GeoPoint } from '../../domain/types';
+import { isAndroidApp, lookupPlace, readSecureLocation, type PlaceInfo } from '../../domain/secureLocation';
+import type { AttendanceLog, CapturedPhotoPayload, GeoPoint } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
-import { PhotoThumb } from '../components/PhotoThumb';
+import { AttendanceDetail } from '../components/AttendanceDetail';
 import { GeoCameraModal } from '../components/GeoCameraModal';
 import { StatusBadge } from '../components/StatusBadge';
 
@@ -36,6 +44,9 @@ export function EmployeeFieldPage() {
   const [location, setLocation] = useState<GeoPoint | null>(null);
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
+  /** The position written out as an address (Android app only). */
+  const [place, setPlace] = useState<PlaceInfo | null>(null);
+  const [detailLog, setDetailLog] = useState<AttendanceLog | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -83,41 +94,26 @@ export function EmployeeFieldPage() {
     [openLog, nowTick]
   );
 
-  /** Reads a fresh GPS fix. Resolves with the fix, or null when it could not be read. */
-  const captureGps = useCallback((): Promise<GeoPoint | null> => {
-    setGeoError(null);
-    if (!('geolocation' in navigator)) {
-      setGeoError('This device has no GPS');
-      return Promise.resolve(null);
-    }
+  const appOnly = Boolean(tenant?.settings.requireAppCheckIn) && !isAndroidApp();
 
+  /** Reads a fresh GPS fix. Resolves with the fix, or null when it could not be read or trusted. */
+  const captureGps = useCallback(async (): Promise<GeoPoint | null> => {
+    setGeoError(null);
     setLocating(true);
-    return new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const fix: GeoPoint = {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracyMeters: position.coords.accuracy,
-            addressLabel: assignedZone || 'GPS location',
-            capturedAt: new Date(position.timestamp).toISOString(),
-          };
-          setLocation(fix);
-          setLocating(false);
-          resolve(fix);
-        },
-        (err) => {
-          setGeoError(
-            err.code === err.PERMISSION_DENIED
-              ? 'Location is blocked. Allow location for this site in your browser settings.'
-              : 'Could not get your location. Move to open sky and try again.'
-          );
-          setLocating(false);
-          resolve(null);
-        },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-      );
-    });
+    try {
+      const fix = await readSecureLocation(assignedZone || 'GPS location');
+      setLocation(fix);
+      setPlace(null);
+      void lookupPlace(fix.latitude, fix.longitude).then(setPlace);
+      return fix;
+    } catch (err) {
+      setLocation(null);
+      setPlace(null);
+      setGeoError(err instanceof Error ? err.message : 'Could not get your location.');
+      return null;
+    } finally {
+      setLocating(false);
+    }
   }, [assignedZone]);
 
   // Find the location as soon as the screen opens, so the big button just works.
@@ -127,6 +123,10 @@ export function EmployeeFieldPage() {
 
   const handleOpenPunch = async () => {
     setToast(null);
+    if (appOnly) {
+      setToast({ kind: 'err', text: 'Your company only accepts attendance from the FieldTrack Android app.' });
+      return;
+    }
     // A fix older than two minutes is refreshed: the photo must be tagged where it is taken.
     const fresh =
       location && Date.now() - new Date(location.capturedAt).getTime() < 120_000
@@ -140,6 +140,10 @@ export function EmployeeFieldPage() {
     setCameraOpen(false);
     if (!user?.employeeId || !location) return;
 
+    // The record keeps the address when the phone could name the place, else the zone name.
+    const address = place?.address || place?.title;
+    const stamped = address ? { ...location, addressLabel: address.slice(0, 160) } : location;
+
     setSubmitting(true);
     setToast(null);
     try {
@@ -147,14 +151,14 @@ export function EmployeeFieldPage() {
         await checkOut({
           sessionId: openLog.id,
           employeeId: user.employeeId,
-          location,
+          location: stamped,
           photo,
         });
         setToast({ kind: 'ok', text: 'Checked out' });
       } else {
         await checkIn({
           employeeId: user.employeeId,
-          location,
+          location: stamped,
           photo,
         });
         setToast({ kind: 'ok', text: 'Checked in' });
@@ -173,6 +177,54 @@ export function EmployeeFieldPage() {
     await signOut();
     navigate('/login');
   };
+
+  // "This month" on the Profile tab, from the records already on the phone.
+  const monthStats = useMemo(() => {
+    const month = toLocalDateKey(new Date()).slice(0, 7);
+    const mine = myLogs.filter((log) => log.workDate.startsWith(month));
+    return {
+      days: new Set(mine.map((log) => log.workDate)).size,
+      minutes: mine.reduce((sum, log) => sum + (log.durationMinutes ?? 0), 0),
+      late: new Set(mine.filter((log) => log.punctuality === 'late').map((log) => log.workDate)).size,
+    };
+  }, [myLogs]);
+
+  const lateAfter = tenant ? tenant.settings.lateCutoffMinutes : null;
+  const profileRows = [
+    { icon: Hash, label: 'Employee ID', value: employee?.employeeCode },
+    { icon: Briefcase, label: 'Designation', value: employee?.designation },
+    { icon: Briefcase, label: 'Department', value: employee?.department },
+    { icon: Phone, label: 'Mobile', value: employee?.phoneNumber ?? user?.phoneNumber },
+    { icon: Mail, label: 'Email', value: employee?.email },
+    { icon: MapPin, label: 'Work zone', value: employee?.assignedZone },
+    {
+      icon: Building2,
+      label: 'Company',
+      value: tenant ? `${tenant.branding.companyName} (${tenant.companyCode})` : undefined,
+    },
+    {
+      icon: Clock,
+      label: 'Late after',
+      value:
+        lateAfter === null
+          ? undefined
+          : new Date(2000, 0, 1, Math.floor(lateAfter / 60), lateAfter % 60).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            }),
+    },
+    {
+      icon: CalendarDays,
+      label: 'Joined',
+      value: employee?.createdAt ? formatDate(employee.createdAt.slice(0, 10)) : undefined,
+    },
+    {
+      icon: ShieldCheck,
+      label: 'GPS protection',
+      value: isAndroidApp() ? 'On · this app blocks fake GPS' : 'Off · only the Android app can check',
+    },
+  ].filter((row): row is typeof row & { value: string } => Boolean(row.value));
 
   const TABS = [
     { key: 'clock' as const, label: 'Clock', icon: Clock },
@@ -237,7 +289,7 @@ export function EmployeeFieldPage() {
             {toast && (
               <div
                 role={toast.kind === 'err' ? 'alert' : 'status'}
-                className={`rounded-full px-4 py-1.5 text-xs font-semibold ${
+                className={`max-w-xs rounded-2xl px-4 py-1.5 text-center text-xs font-semibold ${
                   toast.kind === 'ok'
                     ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20'
                     : 'bg-rose-50 text-rose-700 ring-1 ring-rose-600/20'
@@ -248,8 +300,7 @@ export function EmployeeFieldPage() {
             )}
 
             <div className="w-full rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex items-start gap-2.5">
                   <span
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                       location ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'
@@ -258,37 +309,46 @@ export function EmployeeFieldPage() {
                     <Crosshair className="h-4 w-4" />
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {locating ? 'Finding your location...' : location ? location.addressLabel : 'Location not found'}
+                    <p className="text-sm font-semibold text-slate-900">
+                      {locating
+                        ? 'Finding your location...'
+                        : location
+                          ? place?.title || location.addressLabel
+                          : geoError?.startsWith('Fake GPS')
+                            ? 'Fake GPS blocked'
+                            : 'Location not found'}
                     </p>
-                    <p className="text-xs text-slate-500 tabular-nums">
+                    {location && !locating && place?.address && (
+                      <p className="mt-0.5 text-xs text-slate-600">{place.address}</p>
+                    )}
+                    <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
                       {location && !locating
                         ? `${formatCoordinates(location)} · ±${Math.round(location.accuracyMeters)}m`
                         : geoError ?? 'Needed for check-in and check-out'}
+                      {location && !locating && location.source === 'android_app' && ' · verified'}
                     </p>
                   </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+              </div>
+              <div className="mt-3 flex items-center gap-2">
                   {location && (
                     <a
                       href={buildMapsUrl(location)}
                       target="_blank"
                       rel="noreferrer"
-                      aria-label="Open map"
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                      className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <ExternalLink className="h-4 w-4" />
+                      Open map
                     </a>
                   )}
                   <button
                     type="button"
                     onClick={() => void captureGps()}
                     disabled={locating}
-                    className="h-11 rounded-xl bg-slate-900 px-3.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+                    className="h-11 flex-1 rounded-xl bg-slate-900 px-3.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
                   >
-                    {locating ? '...' : location ? 'Refresh' : 'Try again'}
+                    {locating ? 'Finding...' : location ? 'Refresh location' : 'Try again'}
                   </button>
-                </div>
               </div>
               {/* Dev-only GPS preview helper — stripped from production builds */}
               {import.meta.env.DEV && !location && (
@@ -319,31 +379,41 @@ export function EmployeeFieldPage() {
               {myLogs.length === 0 ? (
                 <div className="px-4 py-12 text-center text-xs text-slate-400">No logs</div>
               ) : (
-                myLogs.map((log) => (
-                  <div key={log.id} className="flex items-center gap-3 px-4 py-3">
-                    {log.checkInPhoto?.previewUrl ? (
-                      <PhotoThumb photo={log.checkInPhoto} alt="Check-in selfie" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
-                    ) : (
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
-                        <Camera className="h-4 w-4" />
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-slate-900 tabular-nums">
-                        {formatDate(log.workDate)}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                        {formatTime(log.checkInAt, timeZone)} →{' '}
-                        {formatTime(log.checkOutAt, timeZone)} ·{' '}
-                        {formatDuration(log.durationMinutes)}
-                      </p>
-                    </div>
-                    <div className="flex flex-col items-end gap-1">
-                      <StatusBadge status={log.sessionStatus} />
-                      {log.punctuality === 'late' && <StatusBadge status="late" />}
-                    </div>
-                  </div>
-                ))
+                myLogs.map((log) => {
+                  const thumb = log.checkInPhoto?.watermarkPreviewUrl ?? log.checkInPhoto?.previewUrl;
+                  return (
+                    <button
+                      key={log.id}
+                      type="button"
+                      onClick={() => setDetailLog(log)}
+                      aria-label={`Open attendance of ${formatDate(log.workDate)}, ${formatTime(log.checkInAt, timeZone)}`}
+                      className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50 active:bg-slate-100"
+                    >
+                      {thumb ? (
+                        <img src={thumb} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+                      ) : (
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
+                          <Camera className="h-4 w-4" />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-slate-900 tabular-nums">{formatDate(log.workDate)}</p>
+                        <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                          {formatTime(log.checkInAt, timeZone)} → {formatTime(log.checkOutAt, timeZone)} ·{' '}
+                          {formatDuration(log.durationMinutes)}
+                        </p>
+                        {log.checkInLocation.addressLabel && (
+                          <p className="mt-0.5 truncate text-xs text-slate-500">{log.checkInLocation.addressLabel}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col items-end gap-1">
+                        <StatusBadge status={log.sessionStatus} />
+                        {log.punctuality === 'late' && <StatusBadge status="late" />}
+                      </div>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>
@@ -359,28 +429,37 @@ export function EmployeeFieldPage() {
                 {employee?.fullName ?? user?.displayName}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                {employee?.employeeCode ?? ''} {employee ? `· ${employee.designation}` : ''}
+                {[employee?.employeeCode, employee?.designation].filter(Boolean).join(' · ')}
               </p>
 
-              <div className="mt-5 w-full space-y-2.5 border-t border-slate-100 pt-4 text-left text-xs text-slate-600">
-                {employee?.email && (
-                  <div className="flex items-center gap-2.5">
-                    <Mail className="h-4 w-4 text-slate-400" />
-                    <span className="truncate">{employee.email}</span>
-                  </div>
-                )}
-                <div className="flex items-center gap-2.5">
-                  <Phone className="h-4 w-4 text-slate-400" />
-                  <span className="tabular-nums">{employee?.phoneNumber ?? user?.phoneNumber}</span>
-                </div>
-                {employee && (
-                  <div className="flex items-center gap-2.5">
-                    <MapPin className="h-4 w-4 text-slate-400" />
-                    <span>{employee.assignedZone}</span>
-                  </div>
-                )}
-              </div>
             </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { label: 'Days present', value: String(monthStats.days) },
+                { label: 'Hours worked', value: formatDuration(monthStats.minutes) },
+                { label: 'Late days', value: String(monthStats.late) },
+              ].map((stat) => (
+                <div key={stat.label} className="rounded-2xl border border-slate-200 bg-white px-2 py-3 text-center shadow-xs">
+                  <p className="text-base font-semibold text-slate-900 tabular-nums">{stat.value}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">{stat.label}</p>
+                </div>
+              ))}
+            </div>
+            <p className="-mt-2 text-center text-[11px] text-slate-500">This month</p>
+
+            <dl className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-4 shadow-xs">
+              {profileRows.map((row) => {
+                const Icon = row.icon;
+                return (
+                  <div key={row.label} className="flex items-center gap-3 py-3">
+                    <Icon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                    <dt className="w-28 shrink-0 text-xs text-slate-500">{row.label}</dt>
+                    <dd className="min-w-0 flex-1 break-words text-right text-sm font-medium text-slate-900">{row.value}</dd>
+                  </div>
+                );
+              })}
+            </dl>
 
             <button
               type="button"
@@ -425,6 +504,8 @@ export function EmployeeFieldPage() {
           })}
         </div>
       </nav>
+
+      {detailLog && <AttendanceDetail log={detailLog} timeZone={timeZone} onClose={() => setDetailLog(null)} />}
 
       {/* Geo-Tagged Front Camera Modal */}
       {location && (

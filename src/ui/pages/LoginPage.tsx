@@ -13,6 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import { getHomeRouteForRole } from '../../domain/rbac';
+import { isAndroidApp } from '../../domain/secureLocation';
 import type { UserRole } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
 import {
@@ -290,6 +291,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                     type={showPassword ? 'text' : 'password'}
                     required
                     autoComplete="current-password"
+                    enterKeyHint="go"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-12 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
@@ -361,6 +363,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                     type={showPassword ? 'text' : 'password'}
                     required
                     autoComplete="current-password"
+                    enterKeyHint="go"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-12 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
@@ -393,7 +396,14 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                 {busy ? 'Signing in...' : 'Sign In'}
                 <ArrowRight className="h-4 w-4" />
               </button>
-              {!isPreview && (
+              {!isPreview && isAndroidApp() && (
+                // Google does not allow its sign-in window inside an app's built-in web view.
+                <p className="text-center text-xs text-slate-500">
+                  Were you invited with a Google account? Sign in on the website the first time, then set a
+                  password with "Forgot password?" to use this app.
+                </p>
+              )}
+              {!isPreview && !isAndroidApp() && (
                 <>
                   <button
                     type="button"
@@ -403,7 +413,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                   >
                     Continue with Google
                   </button>
-                  <p className="text-center text-[11px] text-slate-400">
+                  <p className="text-center text-xs text-slate-500">
                     Use the password you were given, or the Google account that was invited.
                   </p>
                 </>

@@ -7,6 +7,7 @@ import {
 } from '../domain/geo';
 import type {
   AdminRole,
+  CompanyUsage,
   AttendancePhotoMeta,
   AttendanceCorrectionInput,
   AttendanceFilter,
@@ -308,6 +309,10 @@ export class LocalTenantRepository implements TenantRepository {
     };
   }
 
+  async reportUsage(): Promise<void> {
+    // Demo mode: the operator console reads the local data directly.
+  }
+
   async listAuditLogs(tenantId: string, limit = 25): Promise<AuditLogEntry[]> {
     const all = readJson<AuditLogEntry[] | null>(KEYS.audit, null) ?? createSeedAuditLogs();
     return all.filter((a) => a.tenantId === tenantId).slice(0, limit);
@@ -455,6 +460,23 @@ function makeLocalCompanyCode(companyName: string): string {
 }
 
 export class LocalPlatformRepository implements PlatformRepository {
+  async listUsage(): Promise<CompanyUsage[]> {
+    const tenantRepo = new LocalTenantRepository();
+    return Promise.all(
+      loadTenants().map(async (t) => {
+        const usage = await tenantRepo.getUsage(t.id);
+        return {
+          tenantId: t.id,
+          employeeCount: usage.employeeCount,
+          attendanceRecordCount: usage.attendanceRecordCount,
+          photoCount: usage.photoCount,
+          photoBytes: usage.estimatedStorageBytes,
+          updatedAt: new Date().toISOString(),
+        };
+      })
+    );
+  }
+
   async listTenants(): Promise<ManagedTenant[]> {
     const tenantRepo = new LocalTenantRepository();
     return Promise.all(

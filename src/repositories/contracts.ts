@@ -8,6 +8,7 @@ import type {
   AuthUser,
   CheckInInput,
   CheckOutInput,
+  CompanyUsage,
   CreateEmployeeInput,
   CreateTenantInput,
   DailySummary,
@@ -39,6 +40,8 @@ export interface TenantRepository {
   updateBranding(tenantId: string, branding: Partial<TenantBranding>): Promise<Tenant>;
   updateSettings(tenantId: string, settings: Partial<TenantSettings>): Promise<Tenant>;
   getUsage(tenantId: string): Promise<TenantUsage>;
+  /** Publishes this company's usage totals for the platform operator. */
+  reportUsage(tenantId: string): Promise<void>;
   listAuditLogs(tenantId: string, limit?: number): Promise<AuditLogEntry[]>;
   resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }>;
   listAdmins(tenantId: string): Promise<TenantAdmin[]>;
@@ -49,6 +52,8 @@ export interface TenantRepository {
 /** Platform-operator (SuperAdmin) operations that span companies. */
 export interface PlatformRepository {
   listTenants(): Promise<ManagedTenant[]>;
+  /** Usage totals as last reported by each company. */
+  listUsage(): Promise<CompanyUsage[]>;
   createTenant(input: CreateTenantInput): Promise<{ tenantId: string; companyCode: string }>;
 }
 

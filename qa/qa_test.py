@@ -255,7 +255,7 @@ def preview_suite(run: Run, page: Page, vp: str) -> None:
     if cta.count():
         cta.first.click()
         page.wait_for_timeout(800)
-        opened = page.get_by_role("button", name="Capture selfie")
+        opened = page.get_by_role("button", name="Take photo")
         try:
             opened.wait_for(timeout=8000)
         except Exception:
@@ -263,7 +263,7 @@ def preview_suite(run: Run, page: Page, vp: str) -> None:
         run.check(f"{vp}: one tap on check-in/out opens the camera (no separate 'Locate' step)", opened.count() == 1)
         page.wait_for_timeout(1500)
         audit("employee_camera_step")
-        page.get_by_role("button", name="Capture selfie").click()
+        page.get_by_role("button", name="Take photo").click()
         page.wait_for_timeout(1500)
         audit("employee_photo_review")
         page.get_by_role("button", name="Use Photo").click()
@@ -360,7 +360,7 @@ def live_journey(run: Run, page: Page, vp: str, creds_path: Path) -> None:
         if not btn.count():  # left over from an earlier run
             continue
         btn.click()
-        page.get_by_role("button", name="Capture selfie").click(timeout=20000)
+        page.get_by_role("button", name="Take photo").click(timeout=20000)
         page.get_by_role("button", name="Use Photo").click(timeout=20000)
         try:
             page.get_by_text(expected, exact=True).wait_for(timeout=30000)

@@ -67,6 +67,7 @@ export function SettingsUsagePage() {
   const [requireOtp, setRequireOtp] = useState(
     tenant?.settings.requirePhoneOtpVerification ?? false
   );
+  const [requireApp, setRequireApp] = useState(tenant?.settings.requireAppCheckIn ?? false);
   const [requireWatermark, setRequireWatermark] = useState(
     tenant?.settings.requirePhotoWatermark ?? true
   );
@@ -105,6 +106,7 @@ export function SettingsUsagePage() {
         maxGpsAccuracyMeters: Number(maxGpsAccuracy) || 150,
         requirePhoneOtpVerification: requireOtp,
         requirePhotoWatermark: requireWatermark,
+        requireAppCheckIn: requireApp,
         retentionDays: Number(retentionDays) || 365,
       });
       setFeedback('Policy saved');
@@ -371,8 +373,22 @@ export function SettingsUsagePage() {
               />
             </label>
           )}
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-700">
+            <span>
+              Check-in only from the Android app
+              <span className="mt-0.5 block text-[11px] text-slate-500">
+                Refuses browsers, where a location can be faked. The app detects fake-GPS tools.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={requireApp}
+              onChange={(e) => setRequireApp(e.target.checked)}
+              className="h-5 w-5 shrink-0 accent-blue-600"
+            />
+          </label>
           <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-700">
-            Photo GPS watermark copy
+            Stamp time and GPS on every photo
             <input
               type="checkbox"
               checked={requireWatermark}

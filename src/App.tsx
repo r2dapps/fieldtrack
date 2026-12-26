@@ -2,6 +2,7 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { getHomeRouteForRole, ROLE_PERMISSIONS, type Permission } from './domain/rbac';
 import { AppProvider, useApp } from './state/AppContext';
+import { DeviceGuards } from './ui/components/DeviceGuards';
 import { ErrorBoundary } from './ui/components/ErrorBoundary';
 import { SplashScreen } from './ui/components/SplashScreen';
 import { LoginPage } from './ui/pages/LoginPage';
@@ -97,6 +98,7 @@ export function App() {
     <ErrorBoundary>
       <AppProvider>
         <BootSplash />
+        <DeviceGuards />
         <HashRouter>
           <Suspense fallback={<PageLoading />}>
           <Routes>

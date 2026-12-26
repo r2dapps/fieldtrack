@@ -4,6 +4,14 @@ Mobile-first, multi-tenant GPS & selfie employee attendance SaaS built with Reac
 
 **Live Preview:** https://r2dapps.github.io/fieldtrack/
 
+| Portal | URL | Who signs in |
+|--------|-----|--------------|
+| Employee | https://r2dapps.github.io/fieldtrack/#/login | Company code + Employee ID or mobile + password |
+| Owner / Admin | https://r2dapps.github.io/fieldtrack/#/admin/login | Email + password, or the invited Google account |
+| SuperAdmin (platform operator) | https://r2dapps.github.io/fieldtrack/#/superadmin | Google account listed in `platform_admins` only |
+
+The SuperAdmin page is deliberately not linked from anywhere in the app; open it by URL.
+
 ## Core Features
 
 - **Runs on the Firebase Spark (free) plan:** Firebase Authentication + Cloud Firestore only. No Cloud Functions, no Storage bucket, no billing account.
