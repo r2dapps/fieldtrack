@@ -32,7 +32,6 @@ import {
   employeeRepository,
   tenantRepository,
 } from '../repositories';
-import { DEFAULT_TENANT_ID } from '../repositories/seedData';
 
 interface AppContextValue {
   user: AuthUser | null;
@@ -86,17 +85,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   const loadTenantScoped = useCallback(async (activeUser: AuthUser | null) => {
-    const targetTenantId = activeUser?.tenantId ?? DEFAULT_TENANT_ID;
-    const tenantDoc = await tenantRepository.getTenant(targetTenantId);
-    setTenant(tenantDoc);
-
-    if (!activeUser) {
+    if (!activeUser || activeUser.role === 'superadmin') {
+      setTenant(null);
       setEmployees([]);
       setLogs([]);
       setUsage(null);
       setAuditLogs([]);
       return;
     }
+
+    const tenantDoc = await tenantRepository.getTenant(activeUser.tenantId);
+    setTenant(tenantDoc);
 
     const [empList, logList, usageDoc, audits] = await Promise.all([
       employeeRepository.listEmployees(activeUser.tenantId),

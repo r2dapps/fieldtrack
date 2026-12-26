@@ -138,11 +138,47 @@ async function uploadAttendancePhoto(
   };
 }
 
+async function resolveFirebaseUser(fbUser: FirebaseUser): Promise<AuthUser> {
+  const { db } = requireFirebase();
+  const tokenResult = await fbUser.getIdTokenResult();
+  const platformAdminSnap = await getDoc(doc(db, 'platform_admins', fbUser.uid)).catch(
+    () => null
+  );
+  let canListTenants = false;
+  if (!platformAdminSnap?.exists() && tokenResult.claims.role !== 'superadmin') {
+    canListTenants = await getDocs(query(collection(db, 'tenants'), limit(1)))
+      .then(() => true)
+      .catch(() => false);
+  }
+  const isSuper =
+    tokenResult.claims.role === 'superadmin' ||
+    Boolean(platformAdminSnap?.exists()) ||
+    canListTenants;
+
+  if (isSuper) {
+    return {
+      id: fbUser.uid,
+      tenantId: String(tokenResult.claims.tenantId ?? ''),
+      role: 'superadmin',
+      displayName: fbUser.displayName ?? fbUser.email ?? 'SuperAdmin',
+      email: fbUser.email,
+      phoneNumber: fbUser.phoneNumber,
+      provider: 'google',
+      employeeId: null,
+      employeeCode: null,
+      emailVerified: fbUser.emailVerified,
+      phoneVerified: Boolean(fbUser.phoneNumber),
+    };
+  }
+  return mapAuthUser(fbUser);
+}
+
 export class FirebaseAuthRepository implements AuthRepository {
   async getCurrentUser(): Promise<AuthUser | null> {
     const { auth } = requireFirebase();
+    await auth.authStateReady();
     if (!auth.currentUser) return null;
-    return mapAuthUser(auth.currentUser);
+    return resolveFirebaseUser(auth.currentUser);
   }
 
   async registerCompany(
@@ -173,34 +209,11 @@ export class FirebaseAuthRepository implements AuthRepository {
   }
 
   async signInWithGoogle(): Promise<AuthUser> {
-    const { auth, db } = requireFirebase();
+    const { auth } = requireFirebase();
     const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
     const cred = await signInWithPopup(auth, provider);
-    const fbUser = cred.user;
-    const tokenResult = await fbUser.getIdTokenResult();
-    const platformAdminSnap = await getDoc(doc(db, 'platform_admins', fbUser.uid)).catch(
-      () => null
-    );
-    const isSuper =
-      tokenResult.claims.role === 'superadmin' || Boolean(platformAdminSnap?.exists());
-
-    if (isSuper) {
-      return {
-        id: fbUser.uid,
-        tenantId: String(tokenResult.claims.tenantId ?? ''),
-        role: 'superadmin',
-        displayName: fbUser.displayName ?? fbUser.email ?? 'SuperAdmin',
-        email: fbUser.email,
-        phoneNumber: fbUser.phoneNumber,
-        provider: 'google',
-        employeeId: null,
-        employeeCode: null,
-        emailVerified: fbUser.emailVerified,
-        phoneVerified: Boolean(fbUser.phoneNumber),
-      };
-    }
-
-    return mapAuthUser(fbUser);
+    return resolveFirebaseUser(cred.user);
   }
 
   async signInEmployee(
