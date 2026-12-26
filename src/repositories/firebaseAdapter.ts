@@ -11,6 +11,7 @@ import {
   GoogleAuthProvider,
   signInWithEmailAndPassword,
   signInWithPopup,
+  sendPasswordResetEmail,
   signOut as firebaseSignOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
@@ -114,11 +115,12 @@ function requireFirebase() {
 
 /** The signed-in account has no role in any company (and is not a platform operator). */
 export class NoAccessError extends Error {
-  constructor(email: string | null) {
+  constructor(email: string | null, message?: string) {
     super(
-      email
-        ? `${email} has no access yet. Ask your company owner to invite this email, then sign in again.`
-        : 'This account has no access. Contact your administrator.'
+      message ??
+        (email
+          ? `${email} has no access yet. Ask your company owner to invite this email, then sign in again.`
+          : 'This account has no access. Contact your administrator.')
     );
     this.name = 'NoAccessError';
   }
@@ -183,6 +185,26 @@ interface Profile {
 let currentProfile: Profile | null = null;
 /** Company settings are needed to interpret attendance timestamps. */
 const tenantCache = new Map<string, Tenant>();
+
+/**
+ * Short-lived read caches. Every Firestore document read counts against the daily free
+ * quota, and a month of attendance is hundreds of documents, so screens that look at the
+ * same month (calendar grid, then a day inside it) share one download. Any write through
+ * this adapter clears the affected cache, so a user always sees their own changes.
+ */
+const CACHE_MS = 120_000;
+const monthLogsCache = new Map<string, { at: number; logs: AttendanceLog[] }>();
+const employeeListCache = new Map<string, { at: number; list: Employee[] }>();
+
+function fresh<T extends { at: number }>(entry: T | undefined): T | undefined {
+  return entry && Date.now() - entry.at < CACHE_MS ? entry : undefined;
+}
+function forgetAttendance(tenantId: string) {
+  for (const key of monthLogsCache.keys()) if (key.startsWith(`${tenantId}:`)) monthLogsCache.delete(key);
+}
+function forgetEmployees(tenantId: string) {
+  employeeListCache.delete(tenantId);
+}
 
 function auditData(tenantId: string, action: string, targetType: string, targetId: string, summary: string) {
   const { auth } = requireFirebase();
@@ -328,7 +350,27 @@ async function acceptInvitation(fbUser: FirebaseUser, email: string): Promise<bo
  * Turns a Firebase account into the app's AuthUser by reading its role record.
  * This decides which screens to show; the security rules decide what is actually allowed.
  */
-async function resolveFirebaseUser(fbUser: FirebaseUser): Promise<AuthUser> {
+type Portal = 'company' | 'platform';
+const PORTAL_KEY = 'fieldtrack.portal';
+
+function rememberedPortal(): Portal | null {
+  try {
+    const v = window.localStorage.getItem(PORTAL_KEY);
+    return v === 'company' || v === 'platform' ? v : null;
+  } catch {
+    return null;
+  }
+}
+function rememberPortal(portal: Portal | null) {
+  try {
+    if (portal) window.localStorage.setItem(PORTAL_KEY, portal);
+    else window.localStorage.removeItem(PORTAL_KEY);
+  } catch {
+    /* storage unavailable: the role is simply worked out again next time */
+  }
+}
+
+async function resolveFirebaseUser(fbUser: FirebaseUser, portal: Portal | null = rememberedPortal()): Promise<AuthUser> {
   const { db } = requireFirebase();
   const email = fbUser.email ? fbUser.email.toLowerCase() : null;
   const verified = Boolean(email) && fbUser.emailVerified;
@@ -342,13 +384,21 @@ async function resolveFirebaseUser(fbUser: FirebaseUser): Promise<AuthUser> {
     phoneVerified: Boolean(fbUser.phoneNumber),
   };
 
-  if (verified) {
-    const platform = await getDoc(doc(db, 'platform_admins', email!)).catch(() => null);
+  // The platform console is its own door. Someone who came in through the company portal is
+  // treated as a company member (and the platform list is not even read); the console itself
+  // only opens for a Google sign-in, which is also what the security rules require.
+  if (portal !== 'company' && verified) {
+    const signedInWith = (await fbUser.getIdTokenResult()).signInProvider;
+    const platform =
+      signedInWith === 'google.com'
+        ? await getDoc(doc(db, 'platform_admins', email!)).catch(() => null)
+        : null;
     if (platform?.exists()) {
       currentProfile = { uid: fbUser.uid, role: 'superadmin', tenantId: '', employeeId: null };
       return { ...base, tenantId: '', role: 'superadmin', provider: 'google', employeeId: null, employeeCode: null };
     }
   }
+  if (portal === 'platform') throw new NoAccessError(null, 'This account is not authorised for this portal.');
 
   const profileRef = doc(db, 'users', fbUser.uid);
   let profile = await getDoc(profileRef);
@@ -407,10 +457,12 @@ export class FirebaseAuthRepository implements AuthRepository {
   }
 
   /** Resolves the role and signs straight back out if the account does not fit the portal. */
-  private async finishSignIn(fbUser: FirebaseUser, portal: 'admin' | 'employee'): Promise<AuthUser> {
+  private async finishSignIn(fbUser: FirebaseUser, portal: 'admin' | 'employee' | 'platform'): Promise<AuthUser> {
     const { auth } = requireFirebase();
     try {
-      const user = await resolveFirebaseUser(fbUser);
+      const door: Portal = portal === 'platform' ? 'platform' : 'company';
+      const user = await resolveFirebaseUser(fbUser, door);
+      rememberPortal(door);
       if (portal === 'admin' && user.role === 'employee') {
         throw new Error('This is an employee account. Use the Employee Portal to sign in.');
       }
@@ -433,14 +485,24 @@ export class FirebaseAuthRepository implements AuthRepository {
     return this.finishSignIn(cred.user, 'admin');
   }
 
-  async signInWithGoogle(): Promise<AuthUser> {
+  async sendPasswordReset(email: string): Promise<void> {
+    const { auth } = requireFirebase();
+    // Deliberately silent about whether the address exists.
+    await sendPasswordResetEmail(auth, email.trim()).catch((err) => {
+      const code = (err as { code?: string }).code ?? '';
+      if (code === 'auth/user-not-found' || code === 'auth/invalid-email') return;
+      throw friendlyError(err, 'Could not send the reset email.');
+    });
+  }
+
+  async signInWithGoogle(portal: Portal = 'company'): Promise<AuthUser> {
     const { auth } = requireFirebase();
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const cred = await signInWithPopup(auth, provider).catch((err) => {
       throw friendlyError(err, 'Google sign-in failed.');
     });
-    return this.finishSignIn(cred.user, 'admin');
+    return this.finishSignIn(cred.user, portal === 'platform' ? 'platform' : 'admin');
   }
 
   async signInEmployee(companyCode: string, identifier: string, password: string): Promise<AuthUser> {
@@ -484,7 +546,10 @@ export class FirebaseAuthRepository implements AuthRepository {
   async signOut(): Promise<void> {
     const { auth } = requireFirebase();
     currentProfile = null;
+    rememberPortal(null);
     tenantCache.clear();
+    monthLogsCache.clear();
+    employeeListCache.clear();
     await firebaseSignOut(auth);
   }
 }
@@ -603,29 +668,37 @@ export class FirebaseTenantRepository implements TenantRepository {
 
   /** Owner-only (enforced by the rules): removes every attendance record and selfie. */
   async resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }> {
+    forgetAttendance(tenantId);
+    forgetEmployees(tenantId);
     const { db } = requireFirebase();
     let deletedRecords = 0;
 
-    for (const name of ['attendance_sessions', 'attendance_photos'] as const) {
-      for (;;) {
-        const snap = await getDocs(query(collection(db, 'tenants', tenantId, name), limit(200)));
-        if (snap.empty) break;
-        const batch = writeBatch(db);
-        snap.docs.forEach((d) => batch.delete(d.ref));
-        await batch.commit().catch((err) => {
-          throw friendlyError(err, 'Reset failed.');
-        });
-        if (name === 'attendance_sessions') deletedRecords += snap.size;
-        if (snap.size < 200) break;
-      }
+    // Photo documents are large, so they are never downloaded here: their ids follow from
+    // the session id, which is enough to delete them.
+    const photos = collection(db, 'tenants', tenantId, 'attendance_photos');
+    for (;;) {
+      const snap = await getDocs(query(collection(db, 'tenants', tenantId, 'attendance_sessions'), limit(150)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => {
+        batch.delete(d.ref);
+        batch.delete(doc(photos, `${d.id}_in`));
+        batch.delete(doc(photos, `${d.id}_out`));
+      });
+      await batch.commit().catch((err) => {
+        throw friendlyError(err, 'Reset failed.');
+      });
+      deletedRecords += snap.size;
+      if (snap.size < 150) break;
     }
 
     // Otherwise everyone who was checked in would be stuck "already checked in".
-    const stuck = await getDocs(collection(db, 'tenants', tenantId, 'employees'));
-    const checkedIn = stuck.docs.filter((d) => d.data().activeSessionId);
-    for (let i = 0; i < checkedIn.length; i += 200) {
+    const stuck = await getDocs(
+      query(collection(db, 'tenants', tenantId, 'employees'), where('activeSessionId', '>', ''))
+    );
+    for (let i = 0; i < stuck.docs.length; i += 200) {
       const batch = writeBatch(db);
-      checkedIn.slice(i, i + 200).forEach((d) => batch.update(d.ref, { activeSessionId: null }));
+      stuck.docs.slice(i, i + 200).forEach((d) => batch.update(d.ref, { activeSessionId: null }));
       await batch.commit();
     }
 
@@ -871,10 +944,14 @@ function newAuthEmail(): string {
 export class FirebaseEmployeeRepository implements EmployeeRepository {
   async listEmployees(tenantId: string): Promise<Employee[]> {
     const { db } = requireFirebase();
+    const cached = fresh(employeeListCache.get(tenantId));
+    if (cached) return cached.list;
     const snap = await getDocs(
       query(collection(db, 'tenants', tenantId, 'employees'), orderBy('fullName', 'asc'), limit(500))
     );
-    return snap.docs.map((d) => mapEmployee(d.id, d.data()));
+    const list = snap.docs.map((d) => mapEmployee(d.id, d.data()));
+    employeeListCache.set(tenantId, { at: Date.now(), list });
+    return list;
   }
 
   async getEmployeeById(tenantId: string, id: string): Promise<Employee | null> {
@@ -889,6 +966,7 @@ export class FirebaseEmployeeRepository implements EmployeeRepository {
    * batch is rejected the freshly created login is deleted again.
    */
   async createEmployee(tenantId: string, input: CreateEmployeeInput): Promise<Employee> {
+    forgetEmployees(tenantId);
     const { db } = requireFirebase();
     const validation = validateEmployeeInput(input);
     if (!validation.valid) {
@@ -966,6 +1044,7 @@ export class FirebaseEmployeeRepository implements EmployeeRepository {
   }
 
   async updateEmployee(tenantId: string, id: string, input: UpdateEmployeeInput): Promise<Employee> {
+    forgetEmployees(tenantId);
     const { db } = requireFirebase();
     const empRef = doc(db, 'tenants', tenantId, 'employees', id);
     const snap = await getDoc(empRef);
@@ -1027,6 +1106,7 @@ export class FirebaseEmployeeRepository implements EmployeeRepository {
    * loses its role record at that instant, and the Employee ID / mobile keep working.
    */
   async resetEmployeePassword(tenantId: string, id: string, newPassword: string): Promise<void> {
+    forgetEmployees(tenantId);
     const { db } = requireFirebase();
     const passError = validatePassword(newPassword);
     if (passError) throw new Error(passError);
@@ -1070,6 +1150,7 @@ export class FirebaseEmployeeRepository implements EmployeeRepository {
   }
 
   async deleteEmployee(tenantId: string, id: string): Promise<void> {
+    forgetEmployees(tenantId);
     const { db } = requireFirebase();
     const empRef = doc(db, 'tenants', tenantId, 'employees', id);
     const snap = await getDoc(empRef);
@@ -1100,6 +1181,16 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
     const { db } = requireFirebase();
     if (!tenantCache.has(tenantId)) await new FirebaseTenantRepository().getTenant(tenantId);
 
+    // A single day inside a month that is already downloaded costs no further reads.
+    if (filter?.date && !filter.sessionStatus) {
+      const month = fresh(monthLogsCache.get(`${tenantId}:${filter.date.slice(0, 7)}`));
+      if (month) {
+        return month.logs.filter(
+          (log) => log.workDate === filter.date && (!filter.employeeId || log.employeeId === filter.employeeId)
+        );
+      }
+    }
+
     const constraints: QueryConstraint[] = [];
     // The employeeId filter is also what lets the rules prove an employee reads only their own.
     if (filter?.employeeId) constraints.push(where('employeeId', '==', filter.employeeId));
@@ -1111,7 +1202,7 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
     }
     const ranged = Boolean(filter?.dateFrom || filter?.dateTo);
     if (ranged) constraints.push(orderBy('workDate', 'desc'));
-    constraints.push(orderBy('checkInAt', 'desc'), limit(ranged ? 2000 : 100));
+    constraints.push(orderBy('checkInAt', 'desc'), limit(filter?.maxRows ?? (ranged ? 2000 : 100)));
 
     const snap = await getDocs(query(collection(db, 'tenants', tenantId, 'attendance_sessions'), ...constraints));
     return snap.docs.map((d) => mapAttendanceDoc(d.data(), d.id));
@@ -1119,10 +1210,13 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
 
   /** Summaries are computed from the month's sessions (there is no server to pre-aggregate). */
   async listDailySummaries(tenantId: string, yearMonth: string): Promise<DailySummary[]> {
+    const key = `${tenantId}:${yearMonth}`;
     const [employees, logs] = await Promise.all([
       new FirebaseEmployeeRepository().listEmployees(tenantId),
-      this.listLogs(tenantId, { dateFrom: `${yearMonth}-01`, dateTo: `${yearMonth}-31` }),
+      fresh(monthLogsCache.get(key))?.logs ??
+        this.listLogs(tenantId, { dateFrom: `${yearMonth}-01`, dateTo: `${yearMonth}-31` }),
     ]);
+    monthLogsCache.set(key, { at: fresh(monthLogsCache.get(key))?.at ?? Date.now(), logs });
     return Array.from(computeDailySummaries(tenantId, employees, logs).values());
   }
 
@@ -1144,6 +1238,8 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
    * employee's "checked in" marker. The rules reject the batch unless all three agree.
    */
   async checkIn(input: CheckInInput): Promise<AttendanceLog> {
+    forgetAttendance(input.tenantId);
+    forgetEmployees(input.tenantId);
     const { auth, db } = requireFirebase();
     const uid = auth.currentUser?.uid;
     if (!uid) throw new Error('Authentication required.');
@@ -1219,6 +1315,8 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
   }
 
   async checkOut(input: CheckOutInput): Promise<AttendanceLog> {
+    forgetAttendance(input.tenantId);
+    forgetEmployees(input.tenantId);
     const { db } = requireFirebase();
     const tenantId = input.tenantId;
     const sessionRef = doc(db, 'tenants', tenantId, 'attendance_sessions', input.sessionId);
@@ -1275,6 +1373,8 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
 
   /** Owner/admin correction: counted, audit-logged, and it frees the employee to check in again. */
   async correctAttendance(input: AttendanceCorrectionInput): Promise<AttendanceLog> {
+    forgetAttendance(input.tenantId);
+    forgetEmployees(input.tenantId);
     const { db } = requireFirebase();
     const reason = input.reason.trim();
     if (reason.length < 3) throw new Error('Correction reason is required.');

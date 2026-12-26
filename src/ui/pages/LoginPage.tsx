@@ -34,6 +34,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
     signInAdmin,
     signInWithGoogle,
     signInEmployee,
+    sendPasswordReset,
     signOut,
     requestPhoneOtp,
     verifyPhoneOtp,
@@ -106,10 +107,28 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
     setFormError(null);
     setBusy(true);
     try {
-      const user = await signInWithGoogle();
+      const user = await signInWithGoogle(portalMode === 'superadmin' ? 'platform' : 'company');
       await enterPortal(user.role);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setFormError(null);
+    setNotice(null);
+    if (!email.trim()) {
+      setFormError('Type your email above first, then tap "Forgot password?".');
+      return;
+    }
+    setBusy(true);
+    try {
+      await sendPasswordReset(email);
+      setNotice(`If ${email.trim()} has a password login, a reset link is on its way. Check your inbox and spam folder.`);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not send the reset email.');
     } finally {
       setBusy(false);
     }
@@ -218,54 +237,78 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
 
           {mode === 'employee' && (
             <form onSubmit={handleEmployeeLogin} className="mt-4 space-y-3">
-              <div className="relative">
-                <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  required
-                  aria-label="Company code"
-                  value={companyCode}
-                  onChange={(e) => setCompanyCode(e.target.value.toUpperCase())}
-                  placeholder="Company Code (e.g. DEMO-01)"
-                  className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-3 text-sm uppercase tracking-wider text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
+              <div>
+                <label htmlFor="login-company" className="mb-1 block text-xs font-medium text-slate-700">
+                  Company code
+                </label>
+                <div className="relative">
+                  <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="login-company"
+                    name="organization"
+                    type="text"
+                    required
+                    autoComplete="organization"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    value={companyCode}
+                    onChange={(e) => setCompanyCode(e.target.value.toUpperCase())}
+                    placeholder={isPreview ? 'DEMO-01' : 'Given by your employer'}
+                    className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
               </div>
-              <div className="relative">
-                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  required
-                  aria-label="Employee ID or mobile"
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="Employee ID or +91..."
-                  className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
+              <div>
+                <label htmlFor="login-identifier" className="mb-1 block text-xs font-medium text-slate-700">
+                  Employee ID or mobile number
+                </label>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="login-identifier"
+                    name="username"
+                    type="text"
+                    required
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
               </div>
-              <div className="relative">
-                <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  aria-label="Password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-10 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+              <div>
+                <label htmlFor="login-password" className="mb-1 block text-xs font-medium text-slate-700">
+                  Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="login-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-12 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:text-slate-800"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">Forgot it? Ask your admin to reset it.</p>
               </div>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
               >
                 {busy ? 'Signing in...' : 'Sign In'}
                 <ArrowRight className="h-4 w-4" />
@@ -288,42 +331,64 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
 
           {mode === 'admin' && (
             <form onSubmit={handleAdminLogin} className="mt-4 space-y-3">
-              <div className="relative">
-                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="email"
-                  required
-                  aria-label="Admin email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@company.com"
-                  className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
+              <div>
+                <label htmlFor="admin-email" className="mb-1 block text-xs font-medium text-slate-700">
+                  Email
+                </label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="admin-email"
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="username"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
               </div>
-              <div className="relative">
-                <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  aria-label="Admin password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-10 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+              <div>
+                <label htmlFor="admin-password" className="mb-1 block text-xs font-medium text-slate-700">
+                  Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="admin-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-12 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:text-slate-800"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                {!isPreview && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleForgotPassword()}
+                    className="-mb-2 h-10 text-xs font-medium text-blue-600 hover:underline disabled:opacity-60"
+                  >
+                    Forgot password?
+                  </button>
+                )}
               </div>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
               >
                 {busy ? 'Signing in...' : 'Sign In'}
                 <ArrowRight className="h-4 w-4" />
@@ -334,12 +399,12 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                     type="button"
                     disabled={busy}
                     onClick={() => void handleGoogleLogin()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60"
                   >
                     Continue with Google
                   </button>
                   <p className="text-center text-[11px] text-slate-400">
-                    Owners and admins sign in with the Google account that was invited.
+                    Use the password you were given, or the Google account that was invited.
                   </p>
                 </>
               )}
@@ -352,7 +417,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                 type="button"
                 disabled={busy}
                 onClick={() => void handleGoogleLogin()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
               >
                 {busy ? 'Signing in...' : isPreview ? 'Continue (preview demo)' : 'Continue with Google'}
               </button>
@@ -429,14 +494,14 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
           {portalMode === 'superadmin' ? null : portalMode === 'admin' ? (
             <Link
               to="/login"
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 hover:underline"
+              className="inline-flex h-11 items-center px-3 text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline"
             >
-              Employee Portal
+              Employee sign-in
             </Link>
           ) : (
             <Link
               to="/admin/login"
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 hover:underline"
+              className="inline-flex h-11 items-center gap-1 px-3 text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline"
             >
               <Shield className="h-3.5 w-3.5" />
               Admin Portal
@@ -455,7 +520,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                 setPassword(ADMIN_DEMO_PASSWORD);
                 setFormError(null);
               }}
-              className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              className="flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               <Shield className="h-3.5 w-3.5 text-blue-600" />
               Admin Demo
@@ -469,7 +534,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode
                 setPassword(EMPLOYEE_DEMO_PASSWORD);
                 setFormError(null);
               }}
-              className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              className="flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               <User className="h-3.5 w-3.5 text-emerald-600" />
               Employee Demo

@@ -602,6 +602,10 @@ export class LocalAuthRepository implements AuthRepository {
     return user;
   }
 
+  async sendPasswordReset(): Promise<void> {
+    throw new Error('Password reset emails are not sent in preview mode.');
+  }
+
   async signInWithGoogle(): Promise<AuthUser> {
     const user: AuthUser = {
       id: 'superadmin-local',

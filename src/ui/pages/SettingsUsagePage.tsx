@@ -11,6 +11,7 @@ import { formatBytes } from '../../domain/geo';
 import { getRoleLabel, type Permission } from '../../domain/rbac';
 import type { TenantAdmin } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
+import { Field } from '../components/Field';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 type SettingsTab = 'branding' | 'policy' | 'admins' | 'usage' | 'data';
@@ -30,6 +31,7 @@ export function SettingsUsagePage() {
     tenant,
     usage,
     auditLogs,
+    loadUsageAndAudit,
     can,
     updateBranding,
     updateSettings,
@@ -137,7 +139,8 @@ export function SettingsUsagePage() {
 
   useEffect(() => {
     if (tab === 'admins') void loadAdmins();
-  }, [tab, loadAdmins]);
+    if (tab === 'usage' || tab === 'data') void loadUsageAndAudit();
+  }, [tab, loadAdmins, loadUsageAndAudit]);
 
   const handleInviteAdmin = async (e: FormEvent) => {
     e.preventDefault();
@@ -194,7 +197,7 @@ export function SettingsUsagePage() {
                 setFeedback(null);
                 setError(null);
               }}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors ${
+              className={`flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs font-medium transition-colors ${
                 active ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
@@ -224,41 +227,36 @@ export function SettingsUsagePage() {
           onSubmit={handleSaveBranding}
           className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
         >
-          <input
-            type="text"
+          <Field
+            label="App name"
+            hint="Shown at the top of the app and on the login screen."
             required
-            aria-label="App display name"
             value={appDisplayName}
             onChange={(e) => setAppDisplayName(e.target.value)}
-            placeholder="App Name"
-            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
           />
-          <input
-            type="text"
+          <Field
+            label="Company name"
             required
-            aria-label="Company name"
             value={companyName}
             onChange={(e) => setCompanyName(e.target.value)}
-            placeholder="Company Name"
-            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
           />
           <div className="grid grid-cols-2 gap-3">
-            <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700">
+            <label className="flex items-center justify-between rounded-xl border border-slate-200 h-12 px-3 text-xs font-medium text-slate-700">
               Primary
               <input
                 type="color"
                 value={primaryColor}
                 onChange={(e) => setPrimaryColor(e.target.value)}
-                className="h-7 w-10 cursor-pointer rounded border-0"
+                className="h-10 w-12 cursor-pointer rounded border-0"
               />
             </label>
-            <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700">
+            <label className="flex items-center justify-between rounded-xl border border-slate-200 h-12 px-3 text-xs font-medium text-slate-700">
               Secondary
               <input
                 type="color"
                 value={secondaryColor}
                 onChange={(e) => setSecondaryColor(e.target.value)}
-                className="h-7 w-10 cursor-pointer rounded border-0"
+                className="h-10 w-12 cursor-pointer rounded border-0"
               />
             </label>
           </div>
@@ -294,7 +292,7 @@ export function SettingsUsagePage() {
                     type="button"
                     onClick={() => setRemoveTarget(a)}
                     aria-label={`Remove ${a.email}`}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -302,20 +300,20 @@ export function SettingsUsagePage() {
               </div>
             ))}
           </div>
-          <form onSubmit={handleInviteAdmin} className="flex gap-2">
-            <input
+          <form onSubmit={handleInviteAdmin} className="flex items-end gap-2">
+            <Field
+              className="min-w-0 flex-1"
+              label="Invite an admin"
               type="email"
               required
-              aria-label="Admin email"
+              placeholder="their Google email"
               value={newAdminEmail}
               onChange={(e) => setNewAdminEmail(e.target.value)}
-              placeholder="Invite admin by Google email"
-              className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
             />
             <button
               type="submit"
               disabled={busy}
-              className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              className="h-11 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
               Invite
             </button>
@@ -328,11 +326,14 @@ export function SettingsUsagePage() {
           onSubmit={handleSavePolicy}
           className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
         >
+          <label htmlFor="policy-timezone" className="block text-xs font-medium text-slate-700">
+            Time zone
+          </label>
           <select
-            aria-label="Timezone"
+            id="policy-timezone"
             value={timezone}
             onChange={(e) => setTimezone(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            className="!mt-1 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
           >
             <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
             <option value="UTC">UTC</option>
@@ -346,7 +347,7 @@ export function SettingsUsagePage() {
                 type="number"
                 value={maxGpsAccuracy}
                 onChange={(e) => setMaxGpsAccuracy(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                className="mt-1 w-full rounded-xl border border-slate-300 h-11 px-3 text-sm tabular-nums"
               />
             </label>
             <label className="text-xs font-medium text-slate-600">
@@ -355,7 +356,7 @@ export function SettingsUsagePage() {
                 type="number"
                 value={retentionDays}
                 onChange={(e) => setRetentionDays(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                className="mt-1 w-full rounded-xl border border-slate-300 h-11 px-3 text-sm tabular-nums"
               />
             </label>
           </div>
@@ -424,7 +425,7 @@ export function SettingsUsagePage() {
               <button
                 type="button"
                 onClick={() => setResetOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 h-11 px-4 text-xs font-semibold text-white hover:bg-rose-700"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Reset

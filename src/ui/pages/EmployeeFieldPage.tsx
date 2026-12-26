@@ -55,6 +55,8 @@ export function EmployeeFieldPage() {
     return logs.filter((log) => log.employeeId === user.employeeId);
   }, [logs, user?.employeeId]);
 
+  const assignedZone = employee?.assignedZone ?? '';
+
   const openLog = useMemo(
     () => myLogs.find((log) => log.checkOutAt === null) ?? null,
     [myLogs]
@@ -81,40 +83,56 @@ export function EmployeeFieldPage() {
     [openLog, nowTick]
   );
 
-  const captureGps = useCallback(() => {
+  /** Reads a fresh GPS fix. Resolves with the fix, or null when it could not be read. */
+  const captureGps = useCallback((): Promise<GeoPoint | null> => {
     setGeoError(null);
-    setToast(null);
     if (!('geolocation' in navigator)) {
-      setGeoError('GPS unavailable');
-      return;
+      setGeoError('This device has no GPS');
+      return Promise.resolve(null);
     }
 
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setLocation({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          accuracyMeters: position.coords.accuracy,
-          addressLabel: employee?.assignedZone ?? 'GPS Fix',
-          capturedAt: new Date(position.timestamp).toISOString(),
-        });
-        setLocating(false);
-      },
-      () => {
-        setGeoError('GPS denied');
-        setLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
-  }, [employee?.assignedZone]);
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const fix: GeoPoint = {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracyMeters: position.coords.accuracy,
+            addressLabel: assignedZone || 'GPS location',
+            capturedAt: new Date(position.timestamp).toISOString(),
+          };
+          setLocation(fix);
+          setLocating(false);
+          resolve(fix);
+        },
+        (err) => {
+          setGeoError(
+            err.code === err.PERMISSION_DENIED
+              ? 'Location is blocked. Allow location for this site in your browser settings.'
+              : 'Could not get your location. Move to open sky and try again.'
+          );
+          setLocating(false);
+          resolve(null);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    });
+  }, [assignedZone]);
 
-  const handleOpenPunch = () => {
+  // Find the location as soon as the screen opens, so the big button just works.
+  useEffect(() => {
+    void captureGps();
+  }, [captureGps]);
+
+  const handleOpenPunch = async () => {
     setToast(null);
-    if (!location) {
-      setToast({ kind: 'err', text: 'Tap Locate first' });
-      return;
-    }
+    // A fix older than two minutes is refreshed: the photo must be tagged where it is taken.
+    const fresh =
+      location && Date.now() - new Date(location.capturedAt).getTime() < 120_000
+        ? location
+        : await captureGps();
+    if (!fresh) return;
     setCameraOpen(true);
   };
 
@@ -176,7 +194,13 @@ export function EmployeeFieldPage() {
             {brandName}
           </span>
         </div>
-        <StatusBadge status={openLog ? openLog.sessionStatus : 'inactive'} />
+        {openLog ? (
+          <StatusBadge status={openLog.sessionStatus} />
+        ) : (
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+            Not checked in
+          </span>
+        )}
       </header>
 
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-24 pt-6">
@@ -195,8 +219,8 @@ export function EmployeeFieldPage() {
 
             <button
               type="button"
-              disabled={submitting}
-              onClick={handleOpenPunch}
+              disabled={submitting || locating}
+              onClick={() => void handleOpenPunch()}
               style={!openLog ? { backgroundColor: brandColor } : undefined}
               className={`flex h-44 w-44 flex-col items-center justify-center gap-2 rounded-full text-white shadow-lg transition-transform active:scale-95 disabled:opacity-60 ${
                 openLog
@@ -206,7 +230,7 @@ export function EmployeeFieldPage() {
             >
               <Camera className="h-8 w-8" strokeWidth={2} />
               <span className="text-base font-semibold tracking-tight">
-                {submitting ? 'Saving...' : openLog ? 'Check Out' : 'Check In'}
+                {submitting ? 'Saving...' : locating ? 'Finding you...' : openLog ? 'Check Out' : 'Check In'}
               </span>
             </button>
 
@@ -235,12 +259,12 @@ export function EmployeeFieldPage() {
                   </span>
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-slate-900">
-                      {location ? location.addressLabel : geoError ?? 'No GPS'}
+                      {locating ? 'Finding your location...' : location ? location.addressLabel : 'Location not found'}
                     </p>
-                    <p className="truncate text-xs text-slate-500 tabular-nums">
-                      {location
+                    <p className="text-xs text-slate-500 tabular-nums">
+                      {location && !locating
                         ? `${formatCoordinates(location)} · ±${Math.round(location.accuracyMeters)}m`
-                        : 'Tap Locate'}
+                        : geoError ?? 'Needed for check-in and check-out'}
                     </p>
                   </div>
                 </div>
@@ -251,18 +275,18 @@ export function EmployeeFieldPage() {
                       target="_blank"
                       rel="noreferrer"
                       aria-label="Open map"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <ExternalLink className="h-4 w-4" />
                     </a>
                   )}
                   <button
                     type="button"
-                    onClick={captureGps}
+                    onClick={() => void captureGps()}
                     disabled={locating}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+                    className="h-11 rounded-xl bg-slate-900 px-3.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
                   >
-                    {locating ? '...' : 'Locate'}
+                    {locating ? '...' : location ? 'Refresh' : 'Try again'}
                   </button>
                 </div>
               </div>
@@ -384,7 +408,7 @@ export function EmployeeFieldPage() {
                 key={tab.key}
                 type="button"
                 onClick={() => setActiveTab(tab.key)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-medium transition-colors ${
+                className={`flex min-h-14 flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-medium transition-colors ${
                   active ? 'text-blue-600' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >

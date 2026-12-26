@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { getRoleLabel } from '../../domain/rbac';
 import type { AdminRole, ManagedTenant } from '../../domain/types';
 import { platformRepository, tenantRepository } from '../../repositories';
+import { Field } from '../components/Field';
 import { useApp } from '../../state/AppContext';
 
 /**
@@ -111,7 +112,7 @@ export function SuperAdminPage() {
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 h-10 px-4 text-xs font-semibold text-white hover:bg-blue-700"
             >
               <Plus className="h-3.5 w-3.5" />
               Company
@@ -122,10 +123,10 @@ export function SuperAdminPage() {
                 await signOut();
                 navigate('/superadmin');
               }}
-              aria-label="Sign out"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
               <LogOut className="h-4 w-4" />
+              Sign out
             </button>
           </div>
         </div>
@@ -149,7 +150,7 @@ export function SuperAdminPage() {
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-slate-900 h-10 px-4 text-xs font-semibold text-white"
             >
               <Plus className="h-3.5 w-3.5" />
               Add First Company
@@ -186,7 +187,7 @@ export function SuperAdminPage() {
                   {t.admins.map((a) => (
                     <span
                       key={`${a.email}-${a.status}`}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 py-0.5 pl-3 pr-0.5 text-xs text-slate-700"
                     >
                       <span className="font-semibold">{getRoleLabel(a.role)}</span>
                       {a.email}
@@ -196,9 +197,9 @@ export function SuperAdminPage() {
                         disabled={busy}
                         onClick={() => handleRemoveAdmin(t.id, a.email)}
                         aria-label={`Remove ${a.email}`}
-                        className="text-slate-400 hover:text-rose-600"
+                        className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </span>
                   ))}
@@ -206,22 +207,23 @@ export function SuperAdminPage() {
                 <div className="flex gap-2">
                   <input
                     type="email"
+                    aria-label={t.admins.some((a) => a.role === 'owner') ? 'Admin Google email' : 'Owner Google email'}
                     value={newAdminByTenant[t.id] ?? ''}
                     onChange={(e) =>
                       setNewAdminByTenant((prev) => ({ ...prev, [t.id]: e.target.value }))
                     }
                     placeholder={
                       t.admins.some((a) => a.role === 'owner')
-                        ? 'Add admin (Google email)...'
-                        : 'Add owner (Google email)...'
+                        ? 'Add an admin: their Google email'
+                        : 'Add the owner: their Google email'
                     }
-                    className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                    className="flex-1 rounded-xl border border-slate-200 h-10 px-3 text-sm focus:border-blue-600 focus:outline-none"
                   />
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => handleAddAdmin(t)}
-                    className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+                    className="rounded-xl bg-slate-900 h-10 px-4 text-xs font-medium text-white hover:bg-slate-800"
                   >
                     Add
                   </button>
@@ -244,7 +246,7 @@ export function SuperAdminPage() {
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -255,36 +257,35 @@ export function SuperAdminPage() {
               </div>
             )}
             <form onSubmit={handleCreateTenant} className="mt-4 space-y-3">
-              <input
-                type="text"
+              <Field
+                label="Company name"
                 required
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="Company Name"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
               />
-              <input
-                type="text"
+              <Field
+                label="Company code"
+                optional
+                placeholder="e.g. ACME-01"
+                hint="Employees type this to sign in. Leave empty to generate one."
                 value={companyCode}
                 onChange={(e) => setCompanyCode(e.target.value.toUpperCase())}
-                placeholder="Company Code (optional)"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm uppercase"
               />
-              <input
-                type="text"
+              <Field
+                label="Owner and admin emails"
                 required
+                placeholder="owner@gmail.com, admin@gmail.com"
+                hint="Google emails, separated by commas. The first one becomes the owner."
                 value={adminEmailsInput}
                 onChange={(e) => setAdminEmailsInput(e.target.value)}
-                placeholder="Owner email, then admin emails (comma-separated)"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
               />
-              <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700">
-                Brand Color
+              <label className="flex h-11 items-center justify-between rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700">
+                Brand color
                 <input
                   type="color"
                   value={primaryColor}
                   onChange={(e) => setPrimaryColor(e.target.value)}
-                  className="h-7 w-10 cursor-pointer border-0"
+                  className="h-9 w-12 cursor-pointer border-0"
                 />
               </label>
               <button

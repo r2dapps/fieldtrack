@@ -24,7 +24,10 @@ import type {
 export interface AuthRepository {
   getCurrentUser(): Promise<AuthUser | null>;
   signInAdmin(email: string, password: string): Promise<AuthUser>;
-  signInWithGoogle(): Promise<AuthUser>;
+  /** `portal` says which door the person came through: the company portal or the platform console. */
+  signInWithGoogle(portal?: 'company' | 'platform'): Promise<AuthUser>;
+  /** Emails a password-reset link. Resolves the same way whether or not the address has an account. */
+  sendPasswordReset(email: string): Promise<void>;
   signInEmployee(companyCode: string, identifier: string, password: string): Promise<AuthUser>;
   requestPhoneOtp(phoneNumber: string): Promise<{ verificationId: string; demoCode?: string; cooldownSeconds: number }>;
   verifyPhoneOtp(verificationId: string, code: string): Promise<Employee>;

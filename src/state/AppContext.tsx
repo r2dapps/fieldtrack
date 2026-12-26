@@ -49,7 +49,8 @@ interface AppContextValue {
   can: (permission: Permission) => boolean;
   refreshAll: (explicitUser?: AuthUser | null) => Promise<void>;
   signInAdmin: (email: string, password: string) => Promise<AuthUser>;
-  signInWithGoogle: () => Promise<AuthUser>;
+  signInWithGoogle: (portal?: 'company' | 'platform') => Promise<AuthUser>;
+  sendPasswordReset: (email: string) => Promise<void>;
   signInEmployee: (
     companyCode: string,
     identifier: string,
@@ -63,6 +64,9 @@ interface AppContextValue {
   createEmployee: (input: CreateEmployeeInput) => Promise<Employee>;
   updateEmployee: (id: string, input: UpdateEmployeeInput) => Promise<Employee>;
   deleteEmployee: (id: string) => Promise<void>;
+  resetEmployeePassword: (id: string, newPassword: string) => Promise<void>;
+  /** Usage figures and the audit log are only fetched when someone opens them. */
+  loadUsageAndAudit: () => Promise<void>;
   checkIn: (input: Omit<CheckInInput, 'tenantId'>) => Promise<AttendanceLog>;
   checkOut: (input: Omit<CheckOutInput, 'tenantId'>) => Promise<AttendanceLog>;
   correctAttendance: (
@@ -79,6 +83,24 @@ interface AppContextValue {
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+/** A hint only (never trusted for access): was someone signed in here when the app last ran? */
+const SESSION_HINT = 'fieldtrack.hadSession';
+function hadSession(): boolean {
+  try {
+    return window.localStorage.getItem(SESSION_HINT) === '1';
+  } catch {
+    return true;
+  }
+}
+function noteSession(signedIn: boolean) {
+  try {
+    if (signedIn) window.localStorage.setItem(SESSION_HINT, '1');
+    else window.localStorage.removeItem(SESSION_HINT);
+  } catch {
+    /* storage unavailable: the splash is simply shown while the session is checked */
+  }
+}
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -112,7 +134,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const selfId = activeUser.employeeId ?? activeUser.id;
       const [self, ownLogs] = await Promise.all([
         employeeRepository.getEmployeeById(tenantId, selfId),
-        attendanceRepository.listLogs(tenantId, { employeeId: selfId }),
+        // An employee's own screen needs recent history only.
+        attendanceRepository.listLogs(tenantId, { employeeId: selfId, maxRows: 31 }),
       ]);
       setEmployees(self ? [self] : []);
       setLogs(ownLogs);
@@ -121,20 +144,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const [empList, logList, usageDoc, audits] = await Promise.all([
+    const [empList, logList] = await Promise.all([
       employeeRepository.listEmployees(tenantId),
       attendanceRepository.listLogs(tenantId),
-      hasPermission(role, 'tenant:view_usage')
-        ? tenantRepository.getUsage(tenantId).catch(() => null)
-        : Promise.resolve(null),
-      hasPermission(role, 'tenant:view_audit')
-        ? tenantRepository.listAuditLogs(tenantId, 20)
-        : Promise.resolve([]),
     ]);
     setEmployees(empList);
     setLogs(logList);
-    setUsage(usageDoc);
-    setAuditLogs(audits);
+  }, []);
+
+  const byName = (a: Employee, b: Employee) => a.fullName.localeCompare(b.fullName);
+  /** Puts one saved record into the lists already on screen, instead of downloading them again. */
+  const mergeEmployee = useCallback((saved: Employee) => {
+    setEmployees((list) => [...list.filter((e) => e.id !== saved.id), saved].sort(byName));
+  }, []);
+  const mergeLog = useCallback((saved: AttendanceLog) => {
+    setLogs((list) =>
+      [saved, ...list.filter((l) => l.id !== saved.id)].sort((a, b) => b.checkInAt.localeCompare(a.checkInAt))
+    );
+    setEmployees((list) =>
+      list.map((e) =>
+        e.id === saved.employeeId ? { ...e, activeSessionId: saved.checkOutAt ? null : saved.id } : e
+      )
+    );
   }, []);
 
   const can = useCallback(
@@ -159,10 +190,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshAll = useCallback(
     async (explicitUser?: AuthUser | null) => {
       try {
+        // Nobody was signed in on this device last time: show the sign-in screen at once and
+        // let the data layer finish loading behind it, instead of holding a splash screen.
+        if (explicitUser === undefined && !hadSession()) setLoading(false);
         const activeUser =
           explicitUser !== undefined
             ? explicitUser
             : await authRepository.getCurrentUser();
+        noteSession(Boolean(activeUser));
         setUser(activeUser);
         setError(null);
         await loadTenantScoped(activeUser);
@@ -199,8 +234,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [refreshAll]
   );
 
-  const signInWithGoogle = useCallback(async () => {
-    const signedIn = await authRepository.signInWithGoogle();
+  const sendPasswordReset = useCallback((email: string) => authRepository.sendPasswordReset(email), []);
+
+  const signInWithGoogle = useCallback(async (portal?: 'company' | 'platform') => {
+    const signedIn = await authRepository.signInWithGoogle(portal);
     await refreshAll(signedIn);
     return signedIn;
   }, [refreshAll]);
@@ -229,6 +266,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    noteSession(false);
     await authRepository.signOut();
     setUser(null);
     setTenant(null);
@@ -242,30 +280,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (input: CreateEmployeeInput) => {
       const actor = requireUser('employees:create');
       const created = await employeeRepository.createEmployee(actor.tenantId, input);
-      await loadTenantScoped(actor);
+      mergeEmployee(created);
       return created;
     },
-    [requireUser, loadTenantScoped]
+    [requireUser, mergeEmployee]
   );
 
   const updateEmployee = useCallback(
     async (id: string, input: UpdateEmployeeInput) => {
       const actor = requireUser('employees:edit');
       const updated = await employeeRepository.updateEmployee(actor.tenantId, id, input);
-      await loadTenantScoped(actor);
+      mergeEmployee(updated);
       return updated;
     },
-    [requireUser, loadTenantScoped]
+    [requireUser, mergeEmployee]
   );
 
   const deleteEmployee = useCallback(
     async (id: string) => {
       const actor = requireUser('employees:delete');
       await employeeRepository.deleteEmployee(actor.tenantId, id);
-      await loadTenantScoped(actor);
+      setEmployees((list) => list.filter((e) => e.id !== id));
     },
-    [requireUser, loadTenantScoped]
+    [requireUser]
   );
+
+  const resetEmployeePassword = useCallback(
+    async (id: string, newPassword: string) => {
+      const actor = requireUser('employees:reset_password');
+      await employeeRepository.resetEmployeePassword(actor.tenantId, id, newPassword);
+    },
+    [requireUser]
+  );
+
+  const loadUsageAndAudit = useCallback(async () => {
+    if (!user?.tenantId) return;
+    const [usageDoc, audits] = await Promise.all([
+      hasPermission(user.role, 'tenant:view_usage')
+        ? tenantRepository.getUsage(user.tenantId).catch(() => null)
+        : Promise.resolve(null),
+      hasPermission(user.role, 'tenant:view_audit')
+        ? tenantRepository.listAuditLogs(user.tenantId, 20).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    setUsage(usageDoc);
+    setAuditLogs(audits);
+  }, [user]);
 
   // Employees can only ever punch for themselves: the employee id comes from the session,
   // never from the caller.
@@ -277,10 +337,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         employeeId: actor.employeeId ?? actor.id,
         tenantId: actor.tenantId,
       });
-      await loadTenantScoped(actor);
+      mergeLog(created);
       return created;
     },
-    [requireUser, loadTenantScoped]
+    [requireUser, mergeLog]
   );
 
   const checkOut = useCallback(
@@ -291,10 +351,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         employeeId: actor.employeeId ?? actor.id,
         tenantId: actor.tenantId,
       });
-      await loadTenantScoped(actor);
+      mergeLog(updated);
       return updated;
     },
-    [requireUser, loadTenantScoped]
+    [requireUser, mergeLog]
   );
 
   const correctAttendance = useCallback(
@@ -304,10 +364,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ...input,
         tenantId: actor.tenantId,
       });
-      await loadTenantScoped(actor);
+      mergeLog(updated);
       return updated;
     },
-    [requireUser, loadTenantScoped]
+    [requireUser, mergeLog]
   );
 
   const listDailySummaries = useCallback(
@@ -399,6 +459,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshAll,
       signInAdmin,
       signInWithGoogle,
+      sendPasswordReset,
       signInEmployee,
       requestPhoneOtp,
       verifyPhoneOtp,
@@ -406,6 +467,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       createEmployee,
       updateEmployee,
       deleteEmployee,
+      resetEmployeePassword,
+      loadUsageAndAudit,
       checkIn,
       checkOut,
       correctAttendance,
@@ -432,6 +495,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshAll,
       signInAdmin,
       signInWithGoogle,
+      sendPasswordReset,
       signInEmployee,
       requestPhoneOtp,
       verifyPhoneOtp,
@@ -439,6 +503,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       createEmployee,
       updateEmployee,
       deleteEmployee,
+      resetEmployeePassword,
+      loadUsageAndAudit,
       checkIn,
       checkOut,
       correctAttendance,

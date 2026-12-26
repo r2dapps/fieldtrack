@@ -36,7 +36,7 @@ const apps: FirebaseApp[] = [];
 let appSeq = 0;
 
 /** A Firestore client signed in as the given person (or signed out when omitted). */
-function as(who?: { uid: string; email?: string; verified?: boolean }): Firestore {
+function as(who?: { uid: string; email?: string; verified?: boolean; provider?: string }): Firestore {
   const app = initializeApp({ projectId: PROJECT, apiKey: 'test' }, `app-${(appSeq += 1)}`);
   apps.push(app);
   const db = getFirestore(app);
@@ -45,7 +45,15 @@ function as(who?: { uid: string; email?: string; verified?: boolean }): Firestor
     HOST,
     PORT,
     who
-      ? { mockUserToken: { user_id: who.uid, sub: who.uid, email: who.email, email_verified: who.verified ?? true } }
+      ? {
+          mockUserToken: {
+            user_id: who.uid,
+            sub: who.uid,
+            email: who.email,
+            email_verified: who.verified ?? true,
+            firebase: { sign_in_provider: who.provider ?? 'google.com' },
+          },
+        }
       : undefined
   );
   return db;
@@ -367,6 +375,17 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
       }
       await denied(updateDoc(doc(as(ADMIN), `users/${ADMIN.uid}`), { role: 'owner' }));
       await denied(updateDoc(doc(as(EMP), `users/${EMP.uid}`), { role: 'admin' }));
+    });
+  });
+
+  // ------------------------------------------------------------------ platform sign-in method
+  describe('platform access needs a Google sign-in', () => {
+    it('a password sign-in gets no platform powers, even with a listed, verified email', async () => {
+      const viaPassword = as({ ...SUPER, provider: 'password' });
+      await denied(getDocs(collection(viaPassword, 'tenants')));
+      await denied(getDoc(doc(viaPassword, `tenants/${T1}`)));
+      await denied(setDoc(doc(viaPassword, 'tenants/tenantPw'), tenantDoc('tenantPw', 'PWPW-01', '')));
+      await allowed(getDocs(collection(as(SUPER), 'tenants')));
     });
   });
 

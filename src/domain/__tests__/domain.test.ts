@@ -105,7 +105,7 @@ describe('domain validation & working hours', () => {
   it('computes duration, bytes, timezone punctuality, and calendar grid', () => {
     expect(calculateDurationMinutes('2026-12-26T09:00:00Z', '2026-12-26T12:30:00Z')).toBe(210);
     expect(formatDuration(210)).toBe('3h 30m');
-    expect(formatDuration(null)).toBe('Working');
+    expect(formatDuration(null)).toBe('—');
     expect(formatBytes(1024 * 1024)).toBe('1.00 MB');
 
     // 04:15 UTC = 09:45 IST (late past 09:30 IST = 570 min)

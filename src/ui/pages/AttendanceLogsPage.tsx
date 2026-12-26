@@ -83,45 +83,51 @@ export function AttendanceLogsPage() {
           type="button"
           onClick={handleExportCsv}
           disabled={filtered.length === 0}
-          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="inline-flex h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
         >
           <Download className="h-3.5 w-3.5" />
-          CSV
+          Export CSV
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <select
-          aria-label="Filter employee"
-          value={employeeFilter}
-          onChange={(e) => setEmployeeFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
-        >
-          <option value="all">All Team</option>
-          {employees.map((emp) => (
-            <option key={emp.id} value={emp.id}>
-              {emp.fullName}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | SessionStatus)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
-        >
-          <option value="all">All Status</option>
-          <option value="working">Working</option>
-          <option value="completed">Done</option>
-          <option value="incomplete">Incomplete</option>
-        </select>
-        <input
-          type="date"
-          aria-label="From date"
-          value={dateFrom}
-          onChange={(e) => setDateFrom(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 tabular-nums focus:border-blue-600 focus:outline-none"
-        />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <label className="col-span-2 text-xs font-medium text-slate-600 sm:col-span-1">
+          Employee
+          <select
+            value={employeeFilter}
+            onChange={(e) => setEmployeeFilter(e.target.value)}
+            className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="all">Everyone</option>
+            {employees.map((emp) => (
+              <option key={emp.id} value={emp.id}>
+                {emp.fullName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs font-medium text-slate-600">
+          Status
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | SessionStatus)}
+            className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="all">Any</option>
+            <option value="working">Working</option>
+            <option value="completed">Done</option>
+            <option value="incomplete">No check-out</option>
+          </select>
+        </label>
+        <label className="text-xs font-medium text-slate-600">
+          From date
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 tabular-nums focus:border-blue-600 focus:outline-none"
+          />
+        </label>
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -145,7 +151,7 @@ export function AttendanceLogsPage() {
                       {emp ? (
                         <Link
                           to={`/admin/employees/${emp.id}`}
-                          className="truncate text-sm font-semibold text-slate-900 hover:text-blue-600"
+                          className="-my-2.5 truncate py-2.5 text-sm font-semibold text-slate-900 hover:text-blue-600"
                         >
                           {emp.fullName}
                         </Link>
@@ -168,7 +174,7 @@ export function AttendanceLogsPage() {
                         href={buildMapsUrl(log.checkInLocation)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-600 hover:underline"
+                        className="-my-3 inline-flex items-center gap-1 py-3 text-blue-600 hover:underline"
                       >
                         <MapPin className="h-3 w-3" />
                         {formatCoordinates(log.checkInLocation)}

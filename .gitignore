@@ -27,3 +27,10 @@ dist-ssr
 .firebase/
 firebase-debug.log
 firestore-debug.log
+
+# QA screenshots
+qa/out/
+
+# Test logins created by scripts/provision_company.py
+qa/credentials.local.json
+*.local.json

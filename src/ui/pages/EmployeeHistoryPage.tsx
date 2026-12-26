@@ -103,13 +103,15 @@ export function EmployeeHistoryPage() {
         </div>
       </div>
 
-      <input
-        type="date"
-        aria-label="Filter from date"
-        value={dateFrom}
-        onChange={(e) => setDateFrom(e.target.value)}
-        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 tabular-nums focus:border-blue-600 focus:outline-none"
-      />
+      <label className="block text-xs font-medium text-slate-600">
+        From date
+        <input
+          type="date"
+          value={dateFrom}
+          onChange={(e) => setDateFrom(e.target.value)}
+          className="mt-1 block h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 tabular-nums focus:border-blue-600 focus:outline-none"
+        />
+      </label>
 
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="divide-y divide-slate-100">

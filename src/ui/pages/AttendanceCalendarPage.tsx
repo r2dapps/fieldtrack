@@ -101,7 +101,7 @@ export function AttendanceCalendarPage() {
           aria-label="Filter employee"
           value={employeeFilter}
           onChange={(e) => setEmployeeFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          className="rounded-xl border border-slate-200 bg-white h-10 px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
         >
           <option value="all">All Team</option>
           {employees.map((emp) => (
@@ -119,7 +119,7 @@ export function AttendanceCalendarPage() {
             type="button"
             onClick={() => shiftMonth(-1)}
             aria-label="Previous month"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -128,7 +128,7 @@ export function AttendanceCalendarPage() {
             type="button"
             onClick={() => shiftMonth(1)}
             aria-label="Next month"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -253,7 +253,7 @@ export function AttendanceCalendarPage() {
                           href={buildMapsUrl(log.checkInLocation)}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-0.5 truncate text-blue-600 hover:underline tabular-nums"
+                          className="-my-3 inline-flex items-center gap-0.5 truncate py-3 text-blue-600 hover:underline tabular-nums"
                         >
                           <MapPin className="h-3 w-3 shrink-0" />
                           {formatCoordinates(log.checkInLocation)}
@@ -277,7 +277,7 @@ export function AttendanceCalendarPage() {
                             href={buildMapsUrl(log.checkOutLocation)}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 truncate text-blue-600 hover:underline tabular-nums"
+                            className="-my-3 inline-flex items-center gap-0.5 truncate py-3 text-blue-600 hover:underline tabular-nums"
                           >
                             <MapPin className="h-3 w-3 shrink-0" />
                             {formatCoordinates(log.checkOutLocation)}

@@ -1,19 +1,21 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { getHomeRouteForRole, ROLE_PERMISSIONS, type Permission } from './domain/rbac';
 import { AppProvider, useApp } from './state/AppContext';
-import { AppShell } from './ui/components/AppShell';
 import { ErrorBoundary } from './ui/components/ErrorBoundary';
 import { SplashScreen } from './ui/components/SplashScreen';
-import { AdminDashboardPage } from './ui/pages/AdminDashboardPage';
-import { AttendanceCalendarPage } from './ui/pages/AttendanceCalendarPage';
-import { AttendanceLogsPage } from './ui/pages/AttendanceLogsPage';
-import { EmployeeFieldPage } from './ui/pages/EmployeeFieldPage';
-import { EmployeeHistoryPage } from './ui/pages/EmployeeHistoryPage';
-import { EmployeesPage } from './ui/pages/EmployeesPage';
 import { LoginPage } from './ui/pages/LoginPage';
-import { SettingsUsagePage } from './ui/pages/SettingsUsagePage';
-import { SuperAdminPage } from './ui/pages/SuperAdminPage';
+
+// Each area is its own file, fetched when first opened: the sign-in screen ships without them.
+const AppShell = lazy(() => import('./ui/components/AppShell').then((m) => ({ default: m.AppShell })));
+const AdminDashboardPage = lazy(() => import('./ui/pages/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })));
+const AttendanceCalendarPage = lazy(() => import('./ui/pages/AttendanceCalendarPage').then((m) => ({ default: m.AttendanceCalendarPage })));
+const AttendanceLogsPage = lazy(() => import('./ui/pages/AttendanceLogsPage').then((m) => ({ default: m.AttendanceLogsPage })));
+const EmployeeFieldPage = lazy(() => import('./ui/pages/EmployeeFieldPage').then((m) => ({ default: m.EmployeeFieldPage })));
+const EmployeeHistoryPage = lazy(() => import('./ui/pages/EmployeeHistoryPage').then((m) => ({ default: m.EmployeeHistoryPage })));
+const EmployeesPage = lazy(() => import('./ui/pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
+const SettingsUsagePage = lazy(() => import('./ui/pages/SettingsUsagePage').then((m) => ({ default: m.SettingsUsagePage })));
+const SuperAdminPage = lazy(() => import('./ui/pages/SuperAdminPage').then((m) => ({ default: m.SuperAdminPage })));
 
 /**
  * Route guard. A route names the ONE permission it needs; roles are never listed here, so
@@ -70,6 +72,19 @@ function SuperAdminPortal() {
   );
 }
 
+function PageLoading() {
+  return (
+    <div role="status" className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+      Loading...
+    </div>
+  );
+}
+
+function BootSplash() {
+  const { loading } = useApp();
+  return loading ? <SplashScreen /> : null;
+}
+
 function HomeRedirect() {
   const { user, loading } = useApp();
   if (loading) return null;
@@ -78,14 +93,12 @@ function HomeRedirect() {
 }
 
 export function App() {
-  const [showSplash, setShowSplash] = useState(true);
-  const handleSplashFinish = useCallback(() => setShowSplash(false), []);
-
   return (
     <ErrorBoundary>
-      {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
       <AppProvider>
+        <BootSplash />
         <HashRouter>
+          <Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<HomeRedirect />} />
             <Route path="/login" element={<LoginPage key="employee" portalMode="employee" />} />
@@ -167,6 +180,7 @@ export function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </HashRouter>
       </AppProvider>
     </ErrorBoundary>

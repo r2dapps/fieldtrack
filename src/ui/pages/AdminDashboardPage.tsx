@@ -35,7 +35,7 @@ export function AdminDashboardPage() {
         <h1 className="text-lg font-semibold tracking-tight text-slate-900">Overview</h1>
         <Link
           to="/admin/calendar"
-          className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+          className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 h-10 px-4 text-xs font-medium text-white hover:bg-slate-800"
         >
           <CalendarDays className="h-3.5 w-3.5" />
           Calendar
@@ -71,9 +71,9 @@ export function AdminDashboardPage() {
           <h2 className="text-sm font-semibold text-slate-900">Recent</h2>
           <Link
             to="/admin/logs"
-            className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600 hover:text-blue-700"
+            className="-my-2 inline-flex h-10 items-center gap-0.5 text-xs font-medium text-blue-600 hover:text-blue-700"
           >
-            All
+            View all
             <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         </div>

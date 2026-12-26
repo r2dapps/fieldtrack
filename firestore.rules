@@ -24,8 +24,11 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    // Platform access needs a Google sign-in: a password alone can never open it, even for
+    // an account whose email is on the platform list.
     function isSuperAdmin() {
       return hasVerifiedEmail()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
         && exists(/databases/$(database)/documents/platform_admins/$(request.auth.token.email));
     }
 

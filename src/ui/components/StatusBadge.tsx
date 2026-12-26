@@ -12,7 +12,7 @@ const STYLE_MAP: Record<BadgeVariant, { label: string; className: string }> = {
     className: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
   },
   pending_verification: {
-    label: 'OTP Pending',
+    label: 'Awaiting activation',
     className: 'bg-amber-50 text-amber-800 ring-amber-600/25',
   },
   inactive: {
@@ -28,7 +28,7 @@ const STYLE_MAP: Record<BadgeVariant, { label: string; className: string }> = {
     className: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
   },
   incomplete: {
-    label: 'Incomplete',
+    label: 'No check-out',
     className: 'bg-rose-50 text-rose-700 ring-rose-600/20',
   },
   on_time: {

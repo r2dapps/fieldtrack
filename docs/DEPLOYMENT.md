@@ -69,7 +69,7 @@ them, but it **cannot read** a company's employees, attendance or photos.
 | Who | URL (hash routes) | Signs in with |
 |---|---|---|
 | SuperAdmin | `/#/superadmin` (typed by hand; no link anywhere in the app) | Google |
-| Owner / Admin | `/#/admin/login` → lands on `/#/admin` | The invited Google account |
+| Owner / Admin | `/#/admin/login` → lands on `/#/admin` | The invited Google account, or email + password if provisioned |
 | Employee | `/#/login` → lands on `/#/field` | Company Code + Employee ID or mobile + password |
 
 ### How a person gets a role
@@ -82,6 +82,35 @@ them, but it **cannot read** a company's employees, attendance or photos.
   automatically the first time that verified Google account signs in.
 - **Employee:** created by an owner/admin in **Employees**. No email is needed; the app creates
   an internal login for them.
+
+### Password logins for owners and admins (optional)
+
+Invited owners/admins normally sign in with Google. For people who should use an email and
+password instead (or for a test company), an operator signed in to the Firebase CLI runs:
+
+```bash
+python scripts/provision_company.py --project <project-id> --company "Acme" --code ACME-01 \
+    --owner boss@example.com --admin ops@example.com
+```
+
+It creates the company, the Firebase Auth accounts and the role records, prints the generated
+passwords once and saves them to the git-ignored `qa/credentials.local.json`. Re-running it
+resets the passwords. No emails or passwords are stored in the repository. People can change
+their password with "Forgot password?" on the Admin Portal.
+
+The platform console (`/#/superadmin`) only ever opens for a **Google** sign-in: a password
+login gets company access only, even if its email is on the `platform_admins` list.
+
+### Browser QA
+
+```bash
+pip install playwright && playwright install chromium
+python qa/qa_test.py                                   # live site, signed out, read-only
+python qa/qa_test.py --base <local preview url> --preview   # every screen, demo data
+python qa/qa_test.py --base <url> --creds qa/credentials.local.json   # real backend journey
+```
+
+The `--creds` run writes one test employee and one attendance record into that company.
 
 ### Data model
 

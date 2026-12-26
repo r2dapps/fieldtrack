@@ -257,6 +257,8 @@ export interface AttendanceFilter {
   dateTo?: string;
   sessionStatus?: SessionStatus | 'all';
   punctuality?: PunctualityStatus | 'all';
+  /** Cap on rows returned (newest first). */
+  maxRows?: number;
 }
 
 export interface DashboardMetrics {

@@ -58,10 +58,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={handleSignOut}
-          aria-label="Sign out"
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-100"
         >
           <LogOut className="h-4 w-4" />
+          Sign out
         </button>
       </header>
 
@@ -128,7 +128,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={handleSignOut}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="flex w-full items-center justify-center gap-2 h-10 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               <LogOut className="h-3.5 w-3.5" />
               Sign out
@@ -156,7 +156,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors ${
+                  `flex min-h-14 flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium transition-colors ${
                     isActive ? 'text-blue-600' : 'text-slate-500 hover:text-slate-800'
                   }`
                 }

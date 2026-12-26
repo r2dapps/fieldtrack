@@ -82,7 +82,7 @@ export function formatDate(dateString: string): string {
 }
 
 export function formatDuration(minutes: number | null): string {
-  if (minutes === null || minutes < 0) return 'Working';
+  if (minutes === null || minutes < 0) return '—';
   const hrs = Math.floor(minutes / 60);
   const mins = minutes % 60;
   if (hrs === 0) return `${mins}m`;
@@ -163,6 +163,16 @@ export function computeDashboardMetrics(
   let lateToday = 0;
   let totalHoursTodayMinutes = 0;
 
+  // "Late" counts people, judged by their first check-in of the day — not every session.
+  const firstOfDay = new Map<string, AttendanceLog>();
+  for (const log of todayLogs) {
+    const first = firstOfDay.get(log.employeeId);
+    if (!first || log.checkInAt < first.checkInAt) firstOfDay.set(log.employeeId, log);
+  }
+  for (const first of firstOfDay.values()) {
+    if (first.punctuality === 'late') lateToday += 1;
+  }
+
   for (const log of todayLogs) {
     seenPresent.add(log.employeeId);
     if (log.sessionStatus === 'working') {
@@ -173,9 +183,6 @@ export function computeDashboardMetrics(
       totalHoursTodayMinutes += log.durationMinutes ?? 0;
     } else if (log.sessionStatus === 'incomplete') {
       incompleteToday += 1;
-    }
-    if (log.punctuality === 'late') {
-      lateToday += 1;
     }
   }
 
