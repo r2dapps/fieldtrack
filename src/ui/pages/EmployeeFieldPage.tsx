@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Camera,
   Clock,
   Crosshair,
   ExternalLink,
@@ -13,28 +14,35 @@ import {
 } from 'lucide-react';
 import {
   buildMapsUrl,
+  computeLiveDurationMinutes,
   formatCoordinates,
   formatDate,
   formatDuration,
   formatTime,
 } from '../../domain/geo';
-import type { GeoPoint } from '../../domain/types';
+import type { CapturedPhotoPayload, GeoPoint } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
+import { GeoCameraModal } from '../components/GeoCameraModal';
 import { StatusBadge } from '../components/StatusBadge';
 
 type FieldTab = 'clock' | 'history' | 'profile';
 
 export function EmployeeFieldPage() {
-  const { user, employees, logs, checkIn, checkOut, signOut } = useApp();
+  const { user, tenant, employees, logs, checkIn, checkOut, signOut } = useApp();
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState<FieldTab>('clock');
   const [location, setLocation] = useState<GeoPoint | null>(null);
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+
+  const brandName = tenant?.branding.appDisplayName ?? 'FieldTrack';
+  const brandColor = tenant?.branding.primaryColor ?? '#2563eb';
+  const timeZone = tenant?.settings.timezone ?? 'Asia/Kolkata';
 
   const employee = useMemo(
     () => employees.find((e) => e.id === user?.employeeId) ?? null,
@@ -59,17 +67,18 @@ export function EmployeeFieldPage() {
   const currentClock = useMemo(
     () =>
       new Date(nowTick).toLocaleTimeString([], {
+        timeZone,
         hour: '2-digit',
         minute: '2-digit',
         hour12: true,
       }),
-    [nowTick]
+    [nowTick, timeZone]
   );
 
-  const elapsedMinutes = useMemo(() => {
-    if (!openLog) return 0;
-    return Math.max(0, Math.round((nowTick - new Date(openLog.checkInAt).getTime()) / 60000));
-  }, [openLog, nowTick]);
+  const elapsedMinutes = useMemo(
+    () => (openLog ? computeLiveDurationMinutes(openLog.checkInAt, nowTick) : 0),
+    [openLog, nowTick]
+  );
 
   const captureGps = useCallback(() => {
     setGeoError(null);
@@ -92,46 +101,42 @@ export function EmployeeFieldPage() {
         setLocating(false);
       },
       () => {
-        setGeoError('GPS blocked');
+        setGeoError('GPS denied');
         setLocating(false);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   }, [employee?.assignedZone]);
 
-  const usePreviewCoordinates = () => {
-    setGeoError(null);
-    setLocation({
-      latitude: 28.61394,
-      longitude: 77.20902,
-      accuracyMeters: 12,
-      addressLabel: employee?.assignedZone ?? 'Preview GPS',
-      capturedAt: new Date().toISOString(),
-    });
-  };
-
-  const handleAttendanceAction = async () => {
-    if (!user?.employeeId) return;
+  const handleOpenPunch = () => {
     setToast(null);
-
     if (!location) {
-      setToast({ kind: 'err', text: 'Tap GPS first' });
+      setToast({ kind: 'err', text: 'Tap Locate first' });
       return;
     }
+    setCameraOpen(true);
+  };
+
+  const handlePhotoConfirmed = async (photo: CapturedPhotoPayload) => {
+    setCameraOpen(false);
+    if (!user?.employeeId || !location) return;
 
     setSubmitting(true);
+    setToast(null);
     try {
       if (openLog) {
         await checkOut({
-          logId: openLog.id,
+          sessionId: openLog.id,
           employeeId: user.employeeId,
           location,
+          photo,
         });
         setToast({ kind: 'ok', text: 'Checked out' });
       } else {
         await checkIn({
           employeeId: user.employeeId,
           location,
+          photo,
         });
         setToast({ kind: 'ok', text: 'Checked in' });
       }
@@ -158,50 +163,52 @@ export function EmployeeFieldPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
-      {/* Slim Mobile Top Bar */}
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur">
         <div className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white">
+          <span
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-white"
+            style={{ backgroundColor: brandColor }}
+          >
             <MapPin className="h-4 w-4" strokeWidth={2.2} />
           </span>
           <span className="text-base font-semibold tracking-tight text-slate-900">
-            FieldTrack
+            {brandName}
           </span>
         </div>
-        <StatusBadge status={openLog ? openLog.status : 'inactive'} />
+        <StatusBadge status={openLog ? openLog.sessionStatus : 'inactive'} />
       </header>
 
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-24 pt-6">
         {activeTab === 'clock' && (
           <div className="flex flex-1 flex-col items-center justify-between gap-6">
-            {/* Live Clock Display */}
             <div className="flex flex-col items-center text-center">
               <p className="text-4xl font-semibold tracking-tight text-slate-900 tabular-nums">
                 {currentClock}
               </p>
               <p className="mt-1 text-xs font-medium text-slate-500 tabular-nums">
-                {openLog ? `In ${formatTime(openLog.checkInAt)} · ${formatDuration(elapsedMinutes)}` : formatDate(new Date().toISOString())}
+                {openLog
+                  ? `In ${formatTime(openLog.checkInAt, timeZone)} · ${formatDuration(elapsedMinutes)}`
+                  : formatDate(new Date().toISOString())}
               </p>
             </div>
 
-            {/* Big Native-Style Check In / Out Circle Button */}
             <button
               type="button"
               disabled={submitting}
-              onClick={handleAttendanceAction}
+              onClick={handleOpenPunch}
+              style={!openLog ? { backgroundColor: brandColor } : undefined}
               className={`flex h-44 w-44 flex-col items-center justify-center gap-2 rounded-full text-white shadow-lg transition-transform active:scale-95 disabled:opacity-60 ${
                 openLog
                   ? 'bg-slate-900 ring-8 ring-slate-200 hover:bg-slate-800'
-                  : 'bg-blue-600 ring-8 ring-blue-100 hover:bg-blue-700'
+                  : 'ring-8 ring-blue-100 hover:opacity-95'
               }`}
             >
-              <MapPin className="h-8 w-8" strokeWidth={2} />
+              <Camera className="h-8 w-8" strokeWidth={2} />
               <span className="text-base font-semibold tracking-tight">
                 {submitting ? 'Saving...' : openLog ? 'Check Out' : 'Check In'}
               </span>
             </button>
 
-            {/* Feedback Toast */}
             {toast && (
               <div
                 role={toast.kind === 'err' ? 'alert' : 'status'}
@@ -215,7 +222,6 @@ export function EmployeeFieldPage() {
               </div>
             )}
 
-            {/* Compact GPS Status Card */}
             <div className="w-full rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -259,13 +265,23 @@ export function EmployeeFieldPage() {
                   </button>
                 </div>
               </div>
-              {!location && (
+              {/* Dev-only GPS preview helper — stripped from production builds */}
+              {import.meta.env.DEV && !location && (
                 <button
                   type="button"
-                  onClick={usePreviewCoordinates}
-                  className="mt-3 w-full rounded-xl border border-dashed border-slate-300 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
+                  onClick={() => {
+                    setGeoError(null);
+                    setLocation({
+                      latitude: 28.61394,
+                      longitude: 77.20902,
+                      accuracyMeters: 12,
+                      addressLabel: employee?.assignedZone ?? 'Dev GPS',
+                      capturedAt: new Date().toISOString(),
+                    });
+                  }}
+                  className="mt-3 w-full rounded-xl border border-dashed border-slate-300 py-1.5 text-[11px] font-medium text-slate-500 hover:bg-slate-50"
                 >
-                  Demo GPS
+                  Dev Preview GPS
                 </button>
               )}
             </div>
@@ -279,17 +295,32 @@ export function EmployeeFieldPage() {
                 <div className="px-4 py-12 text-center text-xs text-slate-400">No logs</div>
               ) : (
                 myLogs.map((log) => (
-                  <div key={log.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                    <div className="min-w-0">
+                  <div key={log.id} className="flex items-center gap-3 px-4 py-3">
+                    {log.checkInPhoto?.previewUrl ? (
+                      <img
+                        src={log.checkInPhoto.watermarkPreviewUrl ?? log.checkInPhoto.previewUrl}
+                        alt="Check-in selfie"
+                        className="h-11 w-11 shrink-0 rounded-xl object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
+                        <Camera className="h-4 w-4" />
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-slate-900 tabular-nums">
                         {formatDate(log.workDate)}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                        {formatTime(log.checkInAt)} → {formatTime(log.checkOutAt)} ·{' '}
+                        {formatTime(log.checkInAt, timeZone)} →{' '}
+                        {formatTime(log.checkOutAt, timeZone)} ·{' '}
                         {formatDuration(log.durationMinutes)}
                       </p>
                     </div>
-                    <StatusBadge status={log.status} />
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusBadge status={log.sessionStatus} />
+                      {log.punctuality === 'late' && <StatusBadge status="late" />}
+                    </div>
                   </div>
                 ))
               )}
@@ -311,10 +342,12 @@ export function EmployeeFieldPage() {
               </p>
 
               <div className="mt-5 w-full space-y-2.5 border-t border-slate-100 pt-4 text-left text-xs text-slate-600">
-                <div className="flex items-center gap-2.5">
-                  <Mail className="h-4 w-4 text-slate-400" />
-                  <span className="truncate">{employee?.email ?? user?.email}</span>
-                </div>
+                {employee?.email && (
+                  <div className="flex items-center gap-2.5">
+                    <Mail className="h-4 w-4 text-slate-400" />
+                    <span className="truncate">{employee.email}</span>
+                  </div>
+                )}
                 <div className="flex items-center gap-2.5">
                   <Phone className="h-4 w-4 text-slate-400" />
                   <span className="tabular-nums">{employee?.phoneNumber ?? user?.phoneNumber}</span>
@@ -340,7 +373,7 @@ export function EmployeeFieldPage() {
         )}
       </main>
 
-      {/* Fixed Bottom Icon Navigation Bar */}
+      {/* Bottom Icon Navigation */}
       <nav
         aria-label="Employee Navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur"
@@ -354,7 +387,7 @@ export function EmployeeFieldPage() {
                 key={tab.key}
                 type="button"
                 onClick={() => setActiveTab(tab.key)}
-                className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-medium transition-colors ${
                   active ? 'text-blue-600' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
@@ -371,6 +404,20 @@ export function EmployeeFieldPage() {
           })}
         </div>
       </nav>
+
+      {/* Geo-Tagged Front Camera Modal */}
+      {location && (
+        <GeoCameraModal
+          open={cameraOpen}
+          eventLabel={openLog ? 'CHECK-OUT' : 'CHECK-IN'}
+          companyName={tenant?.branding.companyName ?? brandName}
+          employeeLabel={employee?.employeeCode ?? user?.displayName ?? 'EMP'}
+          location={location}
+          enableWatermark={tenant?.settings.requirePhotoWatermark ?? true}
+          onConfirm={(photo) => void handlePhotoConfirmed(photo)}
+          onClose={() => setCameraOpen(false)}
+        />
+      )}
     </div>
   );
 }

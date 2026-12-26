@@ -15,9 +15,11 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StatusBadge } from '../components/StatusBadge';
 
 const EMPTY_FORM: CreateEmployeeInput = {
+  employeeCode: '',
   fullName: '',
   email: '',
   phoneNumber: '',
+  password: '',
   department: '',
   designation: '',
   assignedZone: '',
@@ -61,9 +63,11 @@ export function EmployeesPage() {
   const openEdit = (employee: Employee) => {
     setEditingEmployee(employee);
     setForm({
+      employeeCode: employee.employeeCode,
       fullName: employee.fullName,
       email: employee.email,
       phoneNumber: employee.phoneNumber,
+      password: '',
       department: employee.department,
       designation: employee.designation,
       assignedZone: employee.assignedZone,
@@ -120,7 +124,6 @@ export function EmployeesPage() {
         </button>
       </div>
 
-      {/* Search + Segmented Filter */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -130,7 +133,7 @@ export function EmployeesPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search team..."
             aria-label="Search team"
-            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
           />
         </div>
         <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/70 p-1 sm:w-56">
@@ -151,7 +154,6 @@ export function EmployeesPage() {
         </div>
       </div>
 
-      {/* Clean Icon Card List */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="divide-y divide-slate-100">
           {filtered.length === 0 ? (
@@ -179,7 +181,7 @@ export function EmployeesPage() {
                     </Link>
                     <button
                       type="button"
-                      onClick={() => handleToggleStatus(emp)}
+                      onClick={() => void handleToggleStatus(emp)}
                       title="Toggle status"
                     >
                       <StatusBadge status={emp.status} />
@@ -225,7 +227,6 @@ export function EmployeesPage() {
         </div>
       </div>
 
-      {/* Create / Edit Sheet */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4"
@@ -258,61 +259,77 @@ export function EmployeesPage() {
             )}
 
             <form onSubmit={handleSubmit} className="mt-4 space-y-3">
-              <input
-                type="text"
-                required
-                aria-label="Full Name"
-                value={form.fullName}
-                onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                placeholder="Full Name"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <input
-                  type="email"
+                  type="text"
                   required
-                  aria-label="Gmail"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="Gmail"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  aria-label="Full Name"
+                  value={form.fullName}
+                  onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+                  placeholder="Full Name"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm sm:col-span-2"
                 />
+                {!editingEmployee && (
+                  <input
+                    type="text"
+                    aria-label="Employee ID"
+                    value={form.employeeCode ?? ''}
+                    onChange={(e) => setForm({ ...form, employeeCode: e.target.value })}
+                    placeholder="Employee ID (auto)"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                )}
                 <input
                   type="tel"
                   required
-                  aria-label="Phone"
+                  aria-label="Mobile number"
                   value={form.phoneNumber}
                   onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
                   placeholder="+919876543210"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm tabular-nums"
                 />
                 <input
+                  type="email"
+                  aria-label="Email optional"
+                  value={form.email ?? ''}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="Email (optional)"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+                {!editingEmployee && (
+                  <input
+                    type="password"
+                    aria-label="Temporary password"
+                    value={form.password ?? ''}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    placeholder="Temp Password (8+)"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                )}
+                <input
                   type="text"
-                  required
                   aria-label="Department"
-                  value={form.department}
+                  value={form.department ?? ''}
                   onChange={(e) => setForm({ ...form, department: e.target.value })}
                   placeholder="Department"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                 />
                 <input
                   type="text"
-                  required
                   aria-label="Role"
-                  value={form.designation}
+                  value={form.designation ?? ''}
                   onChange={(e) => setForm({ ...form, designation: e.target.value })}
-                  placeholder="Role"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  placeholder="Designation"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                 />
               </div>
               <input
                 type="text"
-                required
                 aria-label="Zone"
-                value={form.assignedZone}
+                value={form.assignedZone ?? ''}
                 onChange={(e) => setForm({ ...form, assignedZone: e.target.value })}
                 placeholder="Assigned Zone"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
               />
               <button
                 type="submit"
@@ -333,7 +350,7 @@ export function EmployeesPage() {
         confirmLabel="Delete"
         destructive
         busy={deleting}
-        onConfirm={handleConfirmDelete}
+        onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setDeleteTarget(null)}
       />
     </div>

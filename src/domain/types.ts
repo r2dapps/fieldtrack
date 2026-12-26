@@ -1,31 +1,74 @@
-export type UserRole = 'admin' | 'employee';
+export type UserRole = 'superadmin' | 'owner' | 'admin' | 'employee';
 
-export type EmployeeStatus = 'active' | 'inactive';
+export type EmployeeStatus = 'pending_verification' | 'active' | 'inactive';
 
-export type AuthProviderType = 'google' | 'phone';
+export type SessionStatus = 'working' | 'completed' | 'incomplete';
+
+export type PunctualityStatus = 'on_time' | 'late';
+
+export type AttendanceEventType = 'CHECK_IN' | 'CHECK_OUT';
+
+export type AuthProviderType = 'email' | 'employee_id' | 'phone' | 'google';
+
+export interface TenantBranding {
+  appDisplayName: string;
+  companyName: string;
+  logoUrl: string | null;
+  primaryColor: string;
+  secondaryColor: string;
+}
+
+export interface TenantSettings {
+  timezone: string; // Default: Asia/Kolkata
+  lateCutoffMinutes: number; // Minutes from midnight, e.g., 570 = 09:30
+  maxGpsAccuracyMeters: number; // e.g., 100
+  requirePhoneOtpVerification: boolean;
+  requirePhotoWatermark: boolean;
+  autoFlagIncompleteAfterHours: number; // e.g., 16
+  retentionDays: number; // e.g., 365
+}
+
+export interface Tenant {
+  id: string;
+  companyCode: string;
+  ownerUid: string;
+  branding: TenantBranding;
+  settings: TenantSettings;
+  status: 'active' | 'deleting';
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface AuthUser {
   id: string;
+  tenantId: string;
   role: UserRole;
   displayName: string;
   email: string | null;
   phoneNumber: string | null;
   provider: AuthProviderType;
   employeeId: string | null;
+  employeeCode: string | null;
+  emailVerified: boolean;
+  phoneVerified: boolean;
 }
 
 export interface Employee {
   id: string;
+  tenantId: string;
+  uid: string | null; // Linked Firebase Auth UID
   employeeCode: string;
   fullName: string;
   email: string;
   phoneNumber: string;
+  phoneVerified: boolean;
   department: string;
   designation: string;
   assignedZone: string;
   status: EmployeeStatus;
-  createdAt: string; // ISO-8601
-  updatedAt: string; // ISO-8601
+  activeSessionId: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface GeoPoint {
@@ -33,31 +76,99 @@ export interface GeoPoint {
   longitude: number;
   accuracyMeters: number;
   addressLabel: string;
-  capturedAt: string; // ISO-8601
+  capturedAt: string; // Client ISO timestamp
+  isMockSuspected?: boolean;
 }
 
-export type AttendanceStatus = 'checked_in' | 'checked_out' | 'late';
+export interface AttendancePhotoMeta {
+  storagePath: string; // Private Firebase Storage path or local blob ref
+  previewUrl: string; // Authenticated download URL or local data/object URL for UI
+  watermarkPath?: string | null;
+  watermarkPreviewUrl?: string | null;
+  sizeBytes: number;
+  mimeType: string;
+  capturedAt: string;
+}
 
 export interface AttendanceLog {
   id: string;
+  tenantId: string;
   employeeId: string;
-  workDate: string; // YYYY-MM-DD
-  checkInAt: string; // ISO-8601
-  checkOutAt: string | null; // ISO-8601
+  employeeUid: string;
+  employeeCode: string;
+  workDate: string; // YYYY-MM-DD in company timezone
+  checkInAt: string; // Authoritative ISO timestamp (server timestamp in Firebase)
+  checkOutAt: string | null;
+  checkInClientAt: string;
+  checkOutClientAt: string | null;
   checkInLocation: GeoPoint;
   checkOutLocation: GeoPoint | null;
+  checkInPhoto: AttendancePhotoMeta | null;
+  checkOutPhoto: AttendancePhotoMeta | null;
   durationMinutes: number | null;
-  status: AttendanceStatus;
+  sessionStatus: SessionStatus;
+  punctuality: PunctualityStatus;
   notes: string;
+  correctionCount: number;
+  updatedAt: string;
+}
+
+export interface DailySummary {
+  date: string; // YYYY-MM-DD
+  tenantId: string;
+  totalActiveEmployees: number;
+  checkedInCount: number;
+  workingCount: number;
+  completedCount: number;
+  incompleteCount: number;
+  lateCount: number;
+  updatedAt: string;
+}
+
+export interface TenantUsage {
+  tenantId: string;
+  employeeCount: number;
+  attendanceRecordCount: number;
+  photoCount: number;
+  estimatedStorageBytes: number;
+  uploadCount: number;
+  uploadFailureCount: number;
+  estimatedFirestoreReads: number;
+  estimatedFirestoreWrites: number;
+  estimatedFunctionCalls: number;
+  estimatedStorageDownloads: number;
+  lastUpdatedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  tenantId: string;
+  actorUid: string;
+  actorRole: UserRole;
+  action: string;
+  targetType: string;
+  targetId: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface RegisterCompanyInput {
+  companyName: string;
+  adminName: string;
+  email: string;
+  password: string;
+  timezone?: string;
 }
 
 export interface CreateEmployeeInput {
+  employeeCode?: string;
   fullName: string;
-  email: string;
+  email?: string;
   phoneNumber: string;
-  department: string;
-  designation: string;
-  assignedZone: string;
+  password?: string;
+  department?: string;
+  designation?: string;
+  assignedZone?: string;
 }
 
 export interface UpdateEmployeeInput {
@@ -68,34 +179,65 @@ export interface UpdateEmployeeInput {
   designation?: string;
   assignedZone?: string;
   status?: EmployeeStatus;
+  phoneVerified?: boolean;
+}
+
+export interface CapturedPhotoPayload {
+  originalBlob: Blob;
+  watermarkBlob?: Blob | null;
+  previewUrl: string;
+  watermarkPreviewUrl?: string | null;
+  sizeBytes: number;
+  mimeType: string;
+  capturedAt: string;
 }
 
 export interface CheckInInput {
+  tenantId: string;
   employeeId: string;
   location: GeoPoint;
+  photo: CapturedPhotoPayload;
   notes?: string;
 }
 
 export interface CheckOutInput {
-  logId: string;
+  tenantId: string;
+  sessionId: string;
   employeeId: string;
   location: GeoPoint;
+  photo: CapturedPhotoPayload;
   notes?: string;
 }
 
+export interface AttendanceCorrectionInput {
+  tenantId: string;
+  sessionId: string;
+  checkInAt?: string;
+  checkOutAt?: string | null;
+  sessionStatus?: SessionStatus;
+  punctuality?: PunctualityStatus;
+  reason: string;
+}
+
 export interface AttendanceFilter {
+  tenantId?: string;
   employeeId?: string;
-  dateFrom?: string; // YYYY-MM-DD
-  dateTo?: string; // YYYY-MM-DD
-  status?: AttendanceStatus | 'all';
+  date?: string; // Exact YYYY-MM-DD
+  dateFrom?: string;
+  dateTo?: string;
+  sessionStatus?: SessionStatus | 'all';
+  punctuality?: PunctualityStatus | 'all';
 }
 
 export interface DashboardMetrics {
+  totalEmployees: number;
   totalActiveEmployees: number;
-  checkedInToday: number;
-  checkedOutToday: number;
+  workingToday: number;
+  completedToday: number;
+  incompleteToday: number;
   lateToday: number;
   absentToday: number;
+  totalHoursTodayMinutes: number;
 }
 
 export interface ValidationResult {

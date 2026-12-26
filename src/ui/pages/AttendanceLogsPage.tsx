@@ -1,21 +1,23 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, ExternalLink, MapPin } from 'lucide-react';
+import { Camera, Download, ExternalLink, MapPin } from 'lucide-react';
 import {
+  DEFAULT_TIMEZONE,
   buildMapsUrl,
   formatCoordinates,
   formatDate,
   formatDuration,
   formatTime,
 } from '../../domain/geo';
-import type { AttendanceStatus } from '../../domain/types';
+import type { SessionStatus } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
 import { StatusBadge } from '../components/StatusBadge';
 
 export function AttendanceLogsPage() {
-  const { employees, logs } = useApp();
+  const { tenant, employees, logs } = useApp();
+  const timeZone = tenant?.settings.timezone ?? DEFAULT_TIMEZONE;
   const [employeeFilter, setEmployeeFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | AttendanceStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | SessionStatus>('all');
   const [dateFrom, setDateFrom] = useState('');
 
   const employeeMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
@@ -23,26 +25,41 @@ export function AttendanceLogsPage() {
   const filtered = useMemo(() => {
     return logs.filter((log) => {
       if (employeeFilter !== 'all' && log.employeeId !== employeeFilter) return false;
-      if (statusFilter !== 'all' && log.status !== statusFilter) return false;
+      if (statusFilter !== 'all' && log.sessionStatus !== statusFilter) return false;
       if (dateFrom && log.workDate < dateFrom) return false;
       return true;
     });
   }, [logs, employeeFilter, statusFilter, dateFrom]);
 
   const handleExportCsv = () => {
-    const headers = ['Code', 'Name', 'Date', 'In', 'Out', 'Minutes', 'LatLng', 'Status'];
+    const headers = [
+      'Code',
+      'Name',
+      'Date',
+      'In',
+      'Out',
+      'Minutes',
+      'In GPS',
+      'In Accuracy (m)',
+      'Out GPS',
+      'Status',
+      'Punctuality',
+    ];
     const escapeCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
     const rows = filtered.map((log) => {
       const emp = employeeMap.get(log.employeeId);
       return [
-        emp?.employeeCode ?? 'N/A',
-        emp?.fullName ?? 'Deleted',
+        log.employeeCode,
+        emp?.fullName ?? log.employeeCode,
         log.workDate,
-        formatTime(log.checkInAt),
-        formatTime(log.checkOutAt),
+        formatTime(log.checkInAt, timeZone),
+        formatTime(log.checkOutAt, timeZone),
         log.durationMinutes === null ? '' : String(log.durationMinutes),
         formatCoordinates(log.checkInLocation),
-        log.status,
+        String(Math.round(log.checkInLocation.accuracyMeters)),
+        log.checkOutLocation ? formatCoordinates(log.checkOutLocation) : '',
+        log.sessionStatus,
+        log.punctuality,
       ]
         .map(escapeCell)
         .join(',');
@@ -72,7 +89,6 @@ export function AttendanceLogsPage() {
         </button>
       </div>
 
-      {/* Compact Filters */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <select
           aria-label="Filter employee"
@@ -90,13 +106,13 @@ export function AttendanceLogsPage() {
         <select
           aria-label="Filter status"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | AttendanceStatus)}
+          onChange={(e) => setStatusFilter(e.target.value as 'all' | SessionStatus)}
           className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
         >
           <option value="all">All Status</option>
-          <option value="checked_in">Checked In</option>
-          <option value="checked_out">Checked Out</option>
-          <option value="late">Late</option>
+          <option value="working">Working</option>
+          <option value="completed">Done</option>
+          <option value="incomplete">Incomplete</option>
         </select>
         <input
           type="date"
@@ -107,7 +123,6 @@ export function AttendanceLogsPage() {
         />
       </div>
 
-      {/* Compact Feed Rows */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="divide-y divide-slate-100">
           {filtered.length === 0 ? (
@@ -117,6 +132,17 @@ export function AttendanceLogsPage() {
               const emp = employeeMap.get(log.employeeId);
               return (
                 <div key={log.id} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50">
+                  {log.checkInPhoto?.previewUrl ? (
+                    <img
+                      src={log.checkInPhoto.watermarkPreviewUrl ?? log.checkInPhoto.previewUrl}
+                      alt="Check-in selfie"
+                      className="h-10 w-10 shrink-0 rounded-xl object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
+                      <Camera className="h-4 w-4" />
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       {emp ? (
@@ -127,14 +153,17 @@ export function AttendanceLogsPage() {
                           {emp.fullName}
                         </Link>
                       ) : (
-                        <span className="text-sm text-slate-500">Deleted</span>
+                        <span className="text-sm text-slate-500">{log.employeeCode}</span>
                       )}
                       <span className="shrink-0 text-xs font-medium text-slate-500 tabular-nums">
                         {formatDate(log.workDate)}
                       </span>
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 tabular-nums">
-                      <span>{formatTime(log.checkInAt)} → {formatTime(log.checkOutAt)}</span>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 tabular-nums">
+                      <span>
+                        {formatTime(log.checkInAt, timeZone)} →{' '}
+                        {formatTime(log.checkOutAt, timeZone)}
+                      </span>
                       <span className="font-medium text-slate-700">
                         {formatDuration(log.durationMinutes)}
                       </span>
@@ -150,7 +179,10 @@ export function AttendanceLogsPage() {
                       </a>
                     </div>
                   </div>
-                  <StatusBadge status={log.status} />
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <StatusBadge status={log.sessionStatus} />
+                    {log.punctuality === 'late' && <StatusBadge status="late" />}
+                  </div>
                 </div>
               );
             })

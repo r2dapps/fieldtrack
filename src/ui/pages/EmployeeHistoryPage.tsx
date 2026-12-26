@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ExternalLink, Mail, MapPin, Phone } from 'lucide-react';
+import { ArrowLeft, Camera, ExternalLink, Mail, MapPin, Phone } from 'lucide-react';
 import {
+  DEFAULT_TIMEZONE,
   buildMapsUrl,
   formatCoordinates,
   formatDate,
@@ -13,7 +14,8 @@ import { StatusBadge } from '../components/StatusBadge';
 
 export function EmployeeHistoryPage() {
   const { id } = useParams<{ id: string }>();
-  const { employees, logs } = useApp();
+  const { tenant, employees, logs } = useApp();
+  const timeZone = tenant?.settings.timezone ?? DEFAULT_TIMEZONE;
   const [dateFrom, setDateFrom] = useState('');
 
   const employee = useMemo(() => employees.find((e) => e.id === id) ?? null, [employees, id]);
@@ -64,15 +66,16 @@ export function EmployeeHistoryPage() {
         <StatusBadge status={employee.status} />
       </div>
 
-      {/* Compact Profile Card */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
           <span className="font-semibold text-slate-900 tabular-nums">{employee.employeeCode}</span>
           <span>{employee.designation}</span>
-          <span className="inline-flex items-center gap-1">
-            <Mail className="h-3.5 w-3.5 text-slate-400" />
-            {employee.email}
-          </span>
+          {employee.email && (
+            <span className="inline-flex items-center gap-1">
+              <Mail className="h-3.5 w-3.5 text-slate-400" />
+              {employee.email}
+            </span>
+          )}
           <span className="inline-flex items-center gap-1 tabular-nums">
             <Phone className="h-3.5 w-3.5 text-slate-400" />
             {employee.phoneNumber}
@@ -107,48 +110,82 @@ export function EmployeeHistoryPage() {
         className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 tabular-nums focus:border-blue-600 focus:outline-none"
       />
 
-      {/* History List */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="divide-y divide-slate-100">
           {employeeLogs.length === 0 ? (
             <div className="px-4 py-10 text-center text-xs text-slate-400">No logs</div>
           ) : (
             employeeLogs.map((log) => (
-              <div key={log.id} className="space-y-1.5 px-4 py-3.5">
+              <div key={log.id} className="space-y-2 px-4 py-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-slate-900 tabular-nums">
                     {formatDate(log.workDate)}
                   </span>
-                  <StatusBadge status={log.status} />
+                  <div className="flex items-center gap-1">
+                    <StatusBadge status={log.sessionStatus} />
+                    {log.punctuality === 'late' && <StatusBadge status="late" />}
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 tabular-nums">
-                  <span>{formatTime(log.checkInAt)} → {formatTime(log.checkOutAt)}</span>
+                  <span>
+                    {formatTime(log.checkInAt, timeZone)} → {formatTime(log.checkOutAt, timeZone)}
+                  </span>
                   <span className="font-semibold text-slate-800">
                     {formatDuration(log.durationMinutes)}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                  <a
-                    href={buildMapsUrl(log.checkInLocation)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-blue-600 hover:underline"
-                  >
-                    <MapPin className="h-3 w-3" />
-                    In: {formatCoordinates(log.checkInLocation)}
-                    <ExternalLink className="h-2.5 w-2.5" />
-                  </a>
-                  {log.checkOutLocation && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
+                    {log.checkInPhoto?.previewUrl ? (
+                      <img
+                        src={log.checkInPhoto.watermarkPreviewUrl ?? log.checkInPhoto.previewUrl}
+                        alt="In selfie"
+                        className="h-9 w-9 shrink-0 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-400">
+                        <Camera className="h-3.5 w-3.5" />
+                      </span>
+                    )}
                     <a
-                      href={buildMapsUrl(log.checkOutLocation)}
+                      href={buildMapsUrl(log.checkInLocation)}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-600"
+                      className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] text-blue-600 hover:underline tabular-nums"
                     >
-                      <MapPin className="h-3 w-3" />
-                      Out: {formatCoordinates(log.checkOutLocation)}
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      {formatCoordinates(log.checkInLocation)}
+                      <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                     </a>
-                  )}
+                  </div>
+                  <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
+                    {log.checkOutPhoto?.previewUrl ? (
+                      <img
+                        src={
+                          log.checkOutPhoto.watermarkPreviewUrl ?? log.checkOutPhoto.previewUrl
+                        }
+                        alt="Out selfie"
+                        className="h-9 w-9 shrink-0 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-400">
+                        <Camera className="h-3.5 w-3.5" />
+                      </span>
+                    )}
+                    {log.checkOutLocation ? (
+                      <a
+                        href={buildMapsUrl(log.checkOutLocation)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] text-slate-600 hover:text-blue-600 tabular-nums"
+                      >
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        {formatCoordinates(log.checkOutLocation)}
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">—</span>
+                    )}
+                  </div>
                 </div>
               </div>
             ))

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import {
+  CalendarDays,
   ChevronRight,
   Clock,
   MapPin,
@@ -8,6 +9,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  DEFAULT_TIMEZONE,
   formatDuration,
   formatTime,
 } from '../../domain/geo';
@@ -15,13 +17,14 @@ import { useApp } from '../../state/AppContext';
 import { StatusBadge } from '../components/StatusBadge';
 
 export function AdminDashboardPage() {
-  const { employees, logs, metrics } = useApp();
+  const { tenant, employees, logs, metrics } = useApp();
+  const timeZone = tenant?.settings.timezone ?? DEFAULT_TIMEZONE;
   const employeeMap = new Map(employees.map((e) => [e.id, e]));
   const recentLogs = logs.slice(0, 8);
 
   const statCards = [
     { label: 'Active', value: metrics.totalActiveEmployees, icon: Users, tone: 'bg-slate-100 text-slate-700' },
-    { label: 'In Field', value: metrics.checkedInToday, icon: UserCheck, tone: 'bg-blue-50 text-blue-700' },
+    { label: 'Working', value: metrics.workingToday, icon: UserCheck, tone: 'bg-blue-50 text-blue-700' },
     { label: 'Late', value: metrics.lateToday, icon: Clock, tone: 'bg-amber-50 text-amber-700' },
     { label: 'Absent', value: metrics.absentToday, icon: UserMinus, tone: 'bg-rose-50 text-rose-700' },
   ];
@@ -31,11 +34,11 @@ export function AdminDashboardPage() {
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold tracking-tight text-slate-900">Overview</h1>
         <Link
-          to="/admin/employees"
-          className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+          to="/admin/calendar"
+          className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
         >
-          <Users className="h-3.5 w-3.5" />
-          Team
+          <CalendarDays className="h-3.5 w-3.5" />
+          Calendar
         </Link>
       </div>
 
@@ -62,7 +65,7 @@ export function AdminDashboardPage() {
         })}
       </div>
 
-      {/* Recent Feed Cards */}
+      {/* Recent Feed */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
           <h2 className="text-sm font-semibold text-slate-900">Recent</h2>
@@ -88,16 +91,24 @@ export function AdminDashboardPage() {
                   to={emp ? `/admin/employees/${emp.id}` : '/admin/logs'}
                   className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50"
                 >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700">
-                    {initial}
-                  </div>
+                  {log.checkInPhoto?.previewUrl ? (
+                    <img
+                      src={log.checkInPhoto.watermarkPreviewUrl ?? log.checkInPhoto.previewUrl}
+                      alt={emp?.fullName ?? 'Selfie'}
+                      className="h-10 w-10 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700">
+                      {initial}
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <p className="truncate text-sm font-semibold text-slate-900">
-                        {emp?.fullName ?? 'Deleted'}
+                        {emp?.fullName ?? log.employeeCode}
                       </p>
                       <span className="shrink-0 text-xs font-medium text-slate-500 tabular-nums">
-                        {formatTime(log.checkInAt)}
+                        {formatTime(log.checkInAt, timeZone)}
                       </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -110,7 +121,10 @@ export function AdminDashboardPage() {
                       </span>
                     </div>
                   </div>
-                  <StatusBadge status={log.status} />
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <StatusBadge status={log.sessionStatus} />
+                    {log.punctuality === 'late' && <StatusBadge status="late" />}
+                  </div>
                 </Link>
               );
             })

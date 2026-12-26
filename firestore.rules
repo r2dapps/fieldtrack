@@ -1,0 +1,135 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'superadmin'
+        || exists(/databases/$(database)/documents/platform_admins/$(request.auth.uid))
+        || (
+          request.auth.token.email_verified == true
+          && request.auth.token.email in [
+            'razeltech.in@gmail.com',
+            'vamsidhar.gvs@gmail.com',
+            'rajavamsi009@gmail.com'
+          ]
+        )
+      );
+    }
+
+    function hasTenant(tenantId) {
+      return isSignedIn() && (
+        request.auth.token.tenantId == tenantId
+        || isSuperAdmin()
+      );
+    }
+
+    function isTenantAdmin(tenantId) {
+      return isSuperAdmin() || (
+        hasTenant(tenantId) &&
+        (request.auth.token.role == 'owner' || request.auth.token.role == 'admin')
+      );
+    }
+
+    function isTenantOwner(tenantId) {
+      return isSuperAdmin() || (
+        hasTenant(tenantId) && request.auth.token.role == 'owner'
+      );
+    }
+
+    // Platform superadmins (seeded once in Firebase Console: platform_admins/{your-uid})
+    match /platform_admins/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Tenant root document
+    match /tenants/{tenantId} {
+      allow read: if hasTenant(tenantId);
+      allow create: if isSuperAdmin();
+      allow delete: if false;
+      allow update: if isSuperAdmin() || (
+        isTenantAdmin(tenantId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.status == resource.data.status
+      );
+
+      // Memberships (trusted backend managed)
+      match /members/{uid} {
+        allow read: if isTenantAdmin(tenantId) || (hasTenant(tenantId) && request.auth.uid == uid);
+        allow write: if false;
+      }
+
+      // Employee directory
+      match /employees/{employeeId} {
+        allow read: if isTenantAdmin(tenantId)
+          || (hasTenant(tenantId) && resource.data.uid == request.auth.uid);
+        // All employee creation/role/UID binding must go through Cloud Functions
+        allow write: if false;
+      }
+
+      // Attendance sessions (authoritative server timestamps & active-session guards)
+      match /attendance_sessions/{sessionId} {
+        allow read: if isTenantAdmin(tenantId)
+          || (hasTenant(tenantId) && resource.data.employeeUid == request.auth.uid);
+        // Direct client writes DENIED — must use checkIn / checkOut / correctAttendance Cloud Functions
+        allow write: if false;
+      }
+
+      // Immutable append-only attendance events ledger
+      match /attendance_events/{eventId} {
+        allow read: if isTenantAdmin(tenantId)
+          || (hasTenant(tenantId) && resource.data.employeeUid == request.auth.uid);
+        allow write: if false;
+      }
+
+      // Precomputed daily summaries for fast monthly calendar rendering
+      match /daily_summaries/{dateKey} {
+        allow read: if isTenantAdmin(tenantId);
+        allow write: if false;
+      }
+
+      // Tenant settings
+      match /settings/{settingId} {
+        allow read: if hasTenant(tenantId);
+        allow update: if isTenantAdmin(tenantId);
+        allow create, delete: if false;
+      }
+
+      // Tenant-scoped usage counters (backend maintained)
+      match /usage/{usageId} {
+        allow read: if isTenantAdmin(tenantId);
+        allow write: if false;
+      }
+
+      // Audit logs (immutable, admin read-only)
+      match /audit_logs/{logId} {
+        allow read: if isTenantAdmin(tenantId);
+        allow write: if false;
+      }
+    }
+
+    // Deny access to identifier & company code lookup indexes from clients
+    match /login_identifiers/{identifierKey} {
+      allow read, write: if false;
+    }
+
+    match /company_codes/{code} {
+      allow read, write: if false;
+    }
+
+    match /rate_limits/{bucket} {
+      allow read, write: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

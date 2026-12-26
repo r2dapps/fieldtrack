@@ -1,33 +1,58 @@
 import type {
+  AttendanceCorrectionInput,
   AttendanceFilter,
   AttendanceLog,
+  AuditLogEntry,
   AuthUser,
   CheckInInput,
   CheckOutInput,
   CreateEmployeeInput,
+  DailySummary,
   Employee,
+  RegisterCompanyInput,
+  Tenant,
+  TenantBranding,
+  TenantSettings,
+  TenantUsage,
   UpdateEmployeeInput,
 } from '../domain/types';
 
 export interface AuthRepository {
   getCurrentUser(): Promise<AuthUser | null>;
-  signInWithGoogle(email: string): Promise<AuthUser>;
-  requestPhoneOtp(phoneNumber: string): Promise<{ verificationId: string; demoCode: string }>;
-  verifyPhoneOtp(verificationId: string, code: string): Promise<AuthUser>;
+  registerCompany(input: RegisterCompanyInput): Promise<{ user: AuthUser; tenant: Tenant }>;
+  signInAdmin(email: string, password: string): Promise<AuthUser>;
+  signInWithGoogle(): Promise<AuthUser>;
+  signInEmployee(companyCode: string, identifier: string, password: string): Promise<AuthUser>;
+  requestPhoneOtp(phoneNumber: string): Promise<{ verificationId: string; demoCode?: string; cooldownSeconds: number }>;
+  verifyPhoneOtp(verificationId: string, code: string): Promise<Employee>;
   signOut(): Promise<void>;
 }
 
+export interface TenantRepository {
+  getTenant(tenantId: string): Promise<Tenant | null>;
+  updateBranding(tenantId: string, branding: Partial<TenantBranding>): Promise<Tenant>;
+  updateSettings(tenantId: string, settings: Partial<TenantSettings>): Promise<Tenant>;
+  getUsage(tenantId: string): Promise<TenantUsage>;
+  listAuditLogs(tenantId: string, limit?: number): Promise<AuditLogEntry[]>;
+  resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }>;
+}
+
 export interface EmployeeRepository {
-  listEmployees(): Promise<Employee[]>;
-  getEmployeeById(id: string): Promise<Employee | null>;
-  createEmployee(input: CreateEmployeeInput): Promise<Employee>;
-  updateEmployee(id: string, input: UpdateEmployeeInput): Promise<Employee>;
-  deleteEmployee(id: string): Promise<void>;
+  listEmployees(tenantId: string): Promise<Employee[]>;
+  getEmployeeById(tenantId: string, id: string): Promise<Employee | null>;
+  createEmployee(tenantId: string, input: CreateEmployeeInput): Promise<Employee>;
+  updateEmployee(tenantId: string, id: string, input: UpdateEmployeeInput): Promise<Employee>;
+  deactivateEmployee(tenantId: string, id: string): Promise<Employee>;
+  reactivateEmployee(tenantId: string, id: string): Promise<Employee>;
+  resetEmployeePassword(tenantId: string, id: string, newPassword: string): Promise<void>;
+  deleteEmployee(tenantId: string, id: string): Promise<void>;
 }
 
 export interface AttendanceRepository {
-  listLogs(filter?: AttendanceFilter): Promise<AttendanceLog[]>;
-  getOpenLogForEmployee(employeeId: string): Promise<AttendanceLog | null>;
+  listLogs(tenantId: string, filter?: AttendanceFilter): Promise<AttendanceLog[]>;
+  listDailySummaries(tenantId: string, yearMonth: string): Promise<DailySummary[]>;
+  getOpenLogForEmployee(tenantId: string, employeeId: string): Promise<AttendanceLog | null>;
   checkIn(input: CheckInInput): Promise<AttendanceLog>;
   checkOut(input: CheckOutInput): Promise<AttendanceLog>;
+  correctAttendance(input: AttendanceCorrectionInput): Promise<AttendanceLog>;
 }

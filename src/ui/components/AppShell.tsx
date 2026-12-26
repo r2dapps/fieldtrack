@@ -1,23 +1,30 @@
 import type { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
+  CalendarDays,
   Clock,
   LayoutGrid,
   LogOut,
   MapPin,
+  Settings,
   Users,
 } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 
 const ADMIN_NAV = [
   { to: '/admin', label: 'Home', icon: LayoutGrid, end: true },
+  { to: '/admin/calendar', label: 'Calendar', icon: CalendarDays, end: false },
   { to: '/admin/employees', label: 'Team', icon: Users, end: false },
   { to: '/admin/logs', label: 'Logs', icon: Clock, end: false },
+  { to: '/admin/settings', label: 'Settings', icon: Settings, end: false },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, signOut } = useApp();
+  const { user, tenant, signOut } = useApp();
   const navigate = useNavigate();
+
+  const brandName = tenant?.branding.appDisplayName ?? 'FieldTrack';
+  const brandColor = tenant?.branding.primaryColor ?? '#2563eb';
 
   const handleSignOut = async () => {
     await signOut();
@@ -26,21 +33,32 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      {/* Compact Top App Bar (Mobile) */}
+      {/* Mobile Top Bar */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur lg:hidden">
         <div className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white">
-            <MapPin className="h-4 w-4" strokeWidth={2.2} />
-          </span>
+          {tenant?.branding.logoUrl ? (
+            <img
+              src={tenant.branding.logoUrl}
+              alt={brandName}
+              className="h-8 w-8 rounded-xl object-cover"
+            />
+          ) : (
+            <span
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-white"
+              style={{ backgroundColor: brandColor }}
+            >
+              <MapPin className="h-4 w-4" strokeWidth={2.2} />
+            </span>
+          )}
           <span className="text-base font-semibold tracking-tight text-slate-900">
-            FieldTrack
+            {brandName}
           </span>
         </div>
         <button
           type="button"
           onClick={handleSignOut}
           aria-label="Sign out"
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
         >
           <LogOut className="h-4 w-4" />
         </button>
@@ -50,11 +68,22 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Desktop Sidebar */}
         <aside className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-56 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white">
           <div className="flex h-16 items-center gap-2.5 px-5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white">
-              <MapPin className="h-4 w-4" strokeWidth={2.2} />
-            </span>
-            <span className="text-base font-semibold tracking-tight text-slate-900">
-              FieldTrack
+            {tenant?.branding.logoUrl ? (
+              <img
+                src={tenant.branding.logoUrl}
+                alt={brandName}
+                className="h-8 w-8 rounded-xl object-cover"
+              />
+            ) : (
+              <span
+                className="flex h-8 w-8 items-center justify-center rounded-xl text-white"
+                style={{ backgroundColor: brandColor }}
+              >
+                <MapPin className="h-4 w-4" strokeWidth={2.2} />
+              </span>
+            )}
+            <span className="truncate text-base font-semibold tracking-tight text-slate-900">
+              {brandName}
             </span>
           </div>
 
@@ -90,9 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <p className="truncate text-xs font-semibold text-slate-900">
                   {user?.displayName ?? 'Admin'}
                 </p>
-                <p className="truncate text-[11px] text-slate-500">
-                  {user?.email ?? user?.phoneNumber ?? ''}
-                </p>
+                <p className="truncate text-[11px] text-slate-500">{user?.email ?? ''}</p>
               </div>
             </div>
             <button
@@ -112,12 +139,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      {/* Modern Bottom Navigation Bar (Mobile / Tablet) */}
+      {/* Mobile Bottom Icon Navigation */}
       <nav
         aria-label="Primary"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-3">
+        <div className="mx-auto grid max-w-md grid-cols-5">
           {ADMIN_NAV.map((item) => {
             const Icon = item.icon;
             return (
@@ -126,7 +153,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors ${
+                  `flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors ${
                     isActive ? 'text-blue-600' : 'text-slate-500 hover:text-slate-800'
                   }`
                 }
@@ -134,7 +161,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {({ isActive }) => (
                   <>
                     <span
-                      className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors ${
+                      className={`flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
                         isActive ? 'bg-blue-50' : ''
                       }`}
                     >

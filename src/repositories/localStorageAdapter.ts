@@ -1,51 +1,87 @@
 import {
+  DEFAULT_TIMEZONE,
   calculateDurationMinutes,
-  isLateCheckIn,
-  toLocalDateKey,
+  computeDailySummaries,
+  evaluatePunctuality,
+  toTimezoneDateKey,
 } from '../domain/geo';
 import type {
+  AttendanceCorrectionInput,
   AttendanceFilter,
   AttendanceLog,
+  AuditLogEntry,
   AuthUser,
   CheckInInput,
   CheckOutInput,
   CreateEmployeeInput,
+  DailySummary,
   Employee,
+  RegisterCompanyInput,
+  Tenant,
+  TenantBranding,
+  TenantSettings,
+  TenantUsage,
   UpdateEmployeeInput,
 } from '../domain/types';
 import {
   normalizeEmail,
+  normalizeEmployeeCode,
   normalizePhone,
-  validateEmail,
+  validateCompanyRegistration,
   validateEmployeeInput,
   validateGeoPoint,
+  validateHexColor,
   validateOtp,
+  validatePassword,
   validatePhone,
 } from '../domain/validation';
 import type {
   AttendanceRepository,
   AuthRepository,
   EmployeeRepository,
+  TenantRepository,
 } from './contracts';
 import {
   ADMIN_DEMO_EMAIL,
-  ADMIN_DEMO_PHONE,
+  ADMIN_DEMO_PASSWORD,
+  DEFAULT_TENANT_ID,
+  EMPLOYEE_DEMO_PASSWORD,
   createSeedAttendanceLogs,
+  createSeedAuditLogs,
   createSeedEmployees,
+  createSeedTenants,
+  createSeedUsage,
 } from './seedData';
 
-const STORAGE_KEYS = {
-  auth: 'fieldtrack.auth.v1',
-  employees: 'fieldtrack.employees.v1',
-  attendance: 'fieldtrack.attendance.v1',
-  pendingOtp: 'fieldtrack.otp.v1',
+const KEYS = {
+  auth: 'fieldtrack.v2.auth',
+  tenants: 'fieldtrack.v2.tenants',
+  employees: 'fieldtrack.v2.employees',
+  attendance: 'fieldtrack.v2.attendance',
+  usage: 'fieldtrack.v2.usage',
+  audit: 'fieldtrack.v2.audit',
+  credentials: 'fieldtrack.v2.creds', // Local preview only (never used in Firebase mode)
+  otp: 'fieldtrack.v2.otp',
 } as const;
+
+interface StoredCredential {
+  tenantId: string;
+  userId: string;
+  role: 'owner' | 'admin' | 'employee';
+  displayName: string;
+  email: string;
+  employeeId: string | null;
+  employeeCode: string | null;
+  phoneNumber: string | null;
+  passwordHash: string;
+}
 
 interface PendingOtp {
   verificationId: string;
   phoneNumber: string;
   code: string;
   expiresAt: number;
+  resendAllowedAt: number;
 }
 
 function readJson<T>(key: string, fallback: T): T {
@@ -62,384 +98,946 @@ function writeJson<T>(key: string, value: T): void {
   window.localStorage.setItem(key, JSON.stringify(value));
 }
 
-function generateId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+function genId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function loadOrSeedEmployees(): Employee[] {
-  const existing = readJson<Employee[] | null>(STORAGE_KEYS.employees, null);
-  if (existing && Array.isArray(existing) && existing.length > 0) {
-    return existing;
+// Deterministic non-reversible preview hash for localStorage mode ONLY.
+// In Firebase mode, authentication is handled exclusively by Firebase Auth.
+function previewHash(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
+  return `ph_${(h >>> 0).toString(16)}`;
+}
+
+function loadTenants(): Tenant[] {
+  const existing = readJson<Tenant[] | null>(KEYS.tenants, null);
+  if (existing && existing.length > 0) return existing;
+  const seeded = createSeedTenants();
+  writeJson(KEYS.tenants, seeded);
+  return seeded;
+}
+
+function loadEmployees(): Employee[] {
+  const existing = readJson<Employee[] | null>(KEYS.employees, null);
+  if (existing) return existing;
   const seeded = createSeedEmployees();
-  writeJson(STORAGE_KEYS.employees, seeded);
+  writeJson(KEYS.employees, seeded);
   return seeded;
 }
 
-function loadOrSeedLogs(): AttendanceLog[] {
-  const existing = readJson<AttendanceLog[] | null>(STORAGE_KEYS.attendance, null);
-  if (existing && Array.isArray(existing)) {
-    return existing;
-  }
+function loadLogs(): AttendanceLog[] {
+  const existing = readJson<AttendanceLog[] | null>(KEYS.attendance, null);
+  if (existing) return existing;
   const seeded = createSeedAttendanceLogs();
-  writeJson(STORAGE_KEYS.attendance, seeded);
+  writeJson(KEYS.attendance, seeded);
   return seeded;
 }
 
-export class LocalEmployeeRepository implements EmployeeRepository {
-  async listEmployees(): Promise<Employee[]> {
-    const list = loadOrSeedEmployees();
-    return [...list].sort((a, b) => a.fullName.localeCompare(b.fullName));
+function loadUsageMap(): Record<string, TenantUsage> {
+  const existing = readJson<Record<string, TenantUsage> | null>(KEYS.usage, null);
+  if (existing) return existing;
+  const seeded: Record<string, TenantUsage> = {
+    [DEFAULT_TENANT_ID]: createSeedUsage(DEFAULT_TENANT_ID),
+  };
+  writeJson(KEYS.usage, seeded);
+  return seeded;
+}
+
+function bumpUsage(
+  tenantId: string,
+  delta: Partial<Omit<TenantUsage, 'tenantId' | 'lastUpdatedAt'>>
+): void {
+  const map = loadUsageMap();
+  const current = map[tenantId] ?? createSeedUsage(tenantId);
+  map[tenantId] = {
+    ...current,
+    employeeCount: current.employeeCount + (delta.employeeCount ?? 0),
+    attendanceRecordCount: current.attendanceRecordCount + (delta.attendanceRecordCount ?? 0),
+    photoCount: current.photoCount + (delta.photoCount ?? 0),
+    estimatedStorageBytes: Math.max(
+      0,
+      current.estimatedStorageBytes + (delta.estimatedStorageBytes ?? 0)
+    ),
+    uploadCount: current.uploadCount + (delta.uploadCount ?? 0),
+    uploadFailureCount: current.uploadFailureCount + (delta.uploadFailureCount ?? 0),
+    estimatedFirestoreReads:
+      current.estimatedFirestoreReads + (delta.estimatedFirestoreReads ?? 0),
+    estimatedFirestoreWrites:
+      current.estimatedFirestoreWrites + (delta.estimatedFirestoreWrites ?? 0),
+    estimatedFunctionCalls:
+      current.estimatedFunctionCalls + (delta.estimatedFunctionCalls ?? 0),
+    estimatedStorageDownloads:
+      current.estimatedStorageDownloads + (delta.estimatedStorageDownloads ?? 0),
+    lastUpdatedAt: new Date().toISOString(),
+  };
+  writeJson(KEYS.usage, map);
+}
+
+function appendAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): void {
+  const existing = readJson<AuditLogEntry[] | null>(KEYS.audit, null) ?? createSeedAuditLogs();
+  const next: AuditLogEntry = {
+    ...entry,
+    id: genId('audit'),
+    createdAt: new Date().toISOString(),
+  };
+  writeJson(KEYS.audit, [next, ...existing].slice(0, 200));
+}
+
+function loadCredentials(): StoredCredential[] {
+  const existing = readJson<StoredCredential[] | null>(KEYS.credentials, null);
+  if (existing && existing.length > 0) return existing;
+
+  const emps = loadEmployees();
+  const seeded: StoredCredential[] = [
+    {
+      tenantId: DEFAULT_TENANT_ID,
+      userId: 'admin-demo-1',
+      role: 'owner',
+      displayName: 'Operations Admin',
+      email: ADMIN_DEMO_EMAIL,
+      employeeId: null,
+      employeeCode: null,
+      phoneNumber: '+919800000001',
+      passwordHash: previewHash(ADMIN_DEMO_PASSWORD),
+    },
+    ...emps.map((emp) => ({
+      tenantId: emp.tenantId,
+      userId: emp.uid ?? `uid-${emp.id}`,
+      role: 'employee' as const,
+      displayName: emp.fullName,
+      email: emp.email,
+      employeeId: emp.id,
+      employeeCode: emp.employeeCode,
+      phoneNumber: emp.phoneNumber,
+      passwordHash: previewHash(EMPLOYEE_DEMO_PASSWORD),
+    })),
+  ];
+  writeJson(KEYS.credentials, seeded);
+  return seeded;
+}
+
+export class LocalTenantRepository implements TenantRepository {
+  async getTenant(tenantId: string): Promise<Tenant | null> {
+    return loadTenants().find((t) => t.id === tenantId) ?? null;
   }
 
-  async getEmployeeById(id: string): Promise<Employee | null> {
-    const list = loadOrSeedEmployees();
-    return list.find((emp) => emp.id === id) ?? null;
-  }
-
-  async createEmployee(input: CreateEmployeeInput): Promise<Employee> {
-    const validation = validateEmployeeInput(input);
-    if (!validation.valid) {
-      const firstError = Object.values(validation.errors)[0] ?? 'Invalid employee details.';
-      throw new Error(firstError);
+  async updateBranding(tenantId: string, branding: Partial<TenantBranding>): Promise<Tenant> {
+    if (branding.primaryColor && validateHexColor(branding.primaryColor)) {
+      throw new Error('Invalid primary hex color.');
     }
-
-    const list = loadOrSeedEmployees();
-    const email = normalizeEmail(input.email);
-    const phoneNumber = normalizePhone(input.phoneNumber);
-
-    if (list.some((emp) => normalizeEmail(emp.email) === email)) {
-      throw new Error('An employee with this email address already exists.');
+    if (branding.secondaryColor && validateHexColor(branding.secondaryColor)) {
+      throw new Error('Invalid secondary hex color.');
     }
-    if (list.some((emp) => normalizePhone(emp.phoneNumber) === phoneNumber)) {
-      throw new Error('An employee with this phone number already exists.');
-    }
+    const tenants = loadTenants();
+    const idx = tenants.findIndex((t) => t.id === tenantId);
+    if (idx === -1) throw new Error('Company tenant not found.');
 
-    const nextSeq = list.length + 101;
-    const now = new Date().toISOString();
-    const newEmployee: Employee = {
-      id: generateId('emp'),
-      employeeCode: `FT-${nextSeq}`,
-      fullName: input.fullName.trim(),
-      email,
-      phoneNumber,
-      department: input.department.trim(),
-      designation: input.designation.trim(),
-      assignedZone: input.assignedZone.trim(),
-      status: 'active',
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    writeJson(STORAGE_KEYS.employees, [newEmployee, ...list]);
-    return newEmployee;
-  }
-
-  async updateEmployee(id: string, input: UpdateEmployeeInput): Promise<Employee> {
-    const list = loadOrSeedEmployees();
-    const index = list.findIndex((emp) => emp.id === id);
-    if (index === -1) {
-      throw new Error('Employee record not found.');
-    }
-
-    const current = list[index];
-    const nextEmail = input.email !== undefined ? normalizeEmail(input.email) : current.email;
-    const nextPhone =
-      input.phoneNumber !== undefined ? normalizePhone(input.phoneNumber) : current.phoneNumber;
-
-    const validation = validateEmployeeInput({
-      fullName: input.fullName ?? current.fullName,
-      email: nextEmail,
-      phoneNumber: nextPhone,
-      department: input.department ?? current.department,
-      designation: input.designation ?? current.designation,
-      assignedZone: input.assignedZone ?? current.assignedZone,
-    });
-    if (!validation.valid) {
-      const firstError = Object.values(validation.errors)[0] ?? 'Invalid employee update.';
-      throw new Error(firstError);
-    }
-
-    if (list.some((emp) => emp.id !== id && normalizeEmail(emp.email) === nextEmail)) {
-      throw new Error('Another employee already uses this email address.');
-    }
-    if (list.some((emp) => emp.id !== id && normalizePhone(emp.phoneNumber) === nextPhone)) {
-      throw new Error('Another employee already uses this phone number.');
-    }
-
-    const updated: Employee = {
-      ...current,
-      fullName: input.fullName !== undefined ? input.fullName.trim() : current.fullName,
-      email: nextEmail,
-      phoneNumber: nextPhone,
-      department: input.department !== undefined ? input.department.trim() : current.department,
-      designation: input.designation !== undefined ? input.designation.trim() : current.designation,
-      assignedZone:
-        input.assignedZone !== undefined ? input.assignedZone.trim() : current.assignedZone,
-      status: input.status ?? current.status,
+    const updated: Tenant = {
+      ...tenants[idx],
+      branding: { ...tenants[idx].branding, ...branding },
       updatedAt: new Date().toISOString(),
     };
-
-    const nextList = [...list];
-    nextList[index] = updated;
-    writeJson(STORAGE_KEYS.employees, nextList);
+    const next = [...tenants];
+    next[idx] = updated;
+    writeJson(KEYS.tenants, next);
+    bumpUsage(tenantId, { estimatedFirestoreWrites: 1 });
+    appendAudit({
+      tenantId,
+      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'system',
+      actorRole: 'owner',
+      action: 'BRANDING_UPDATED',
+      targetType: 'tenant',
+      targetId: tenantId,
+      summary: `Updated company branding (${updated.branding.appDisplayName})`,
+    });
     return updated;
   }
 
-  async deleteEmployee(id: string): Promise<void> {
-    const list = loadOrSeedEmployees();
-    const exists = list.some((emp) => emp.id === id);
-    if (!exists) {
-      throw new Error('Employee record not found.');
-    }
-    writeJson(
-      STORAGE_KEYS.employees,
-      list.filter((emp) => emp.id !== id)
-    );
-  }
-}
+  async updateSettings(tenantId: string, settings: Partial<TenantSettings>): Promise<Tenant> {
+    const tenants = loadTenants();
+    const idx = tenants.findIndex((t) => t.id === tenantId);
+    if (idx === -1) throw new Error('Company tenant not found.');
 
-export class LocalAttendanceRepository implements AttendanceRepository {
-  async listLogs(filter?: AttendanceFilter): Promise<AttendanceLog[]> {
-    const logs = loadOrSeedLogs();
-    return logs
-      .filter((log) => {
-        if (filter?.employeeId && log.employeeId !== filter.employeeId) return false;
-        if (filter?.dateFrom && log.workDate < filter.dateFrom) return false;
-        if (filter?.dateTo && log.workDate > filter.dateTo) return false;
-        if (filter?.status && filter.status !== 'all' && log.status !== filter.status) return false;
-        return true;
-      })
-      .sort((a, b) => new Date(b.checkInAt).getTime() - new Date(a.checkInAt).getTime());
-  }
-
-  async getOpenLogForEmployee(employeeId: string): Promise<AttendanceLog | null> {
-    const logs = loadOrSeedLogs();
-    return (
-      logs.find((log) => log.employeeId === employeeId && log.checkOutAt === null) ?? null
-    );
-  }
-
-  async checkIn(input: CheckInInput): Promise<AttendanceLog> {
-    const geoValidation = validateGeoPoint(input.location);
-    if (!geoValidation.valid) {
-      const firstError = Object.values(geoValidation.errors)[0] ?? 'Invalid GPS coordinates.';
-      throw new Error(firstError);
-    }
-
-    const employees = loadOrSeedEmployees();
-    const employee = employees.find((emp) => emp.id === input.employeeId);
-    if (!employee) {
-      throw new Error('Employee profile not found.');
-    }
-    if (employee.status !== 'active') {
-      throw new Error('Inactive employees cannot record attendance.');
-    }
-
-    const openLog = await this.getOpenLogForEmployee(input.employeeId);
-    if (openLog) {
-      throw new Error('You already have an active check-in. Check out before starting a new shift.');
-    }
-
-    const checkInAt = new Date().toISOString();
-    const newLog: AttendanceLog = {
-      id: generateId('log'),
-      employeeId: input.employeeId,
-      workDate: toLocalDateKey(checkInAt),
-      checkInAt,
-      checkOutAt: null,
-      checkInLocation: input.location,
-      checkOutLocation: null,
-      durationMinutes: null,
-      status: isLateCheckIn(checkInAt) ? 'late' : 'checked_in',
-      notes: (input.notes ?? '').trim(),
+    const updated: Tenant = {
+      ...tenants[idx],
+      settings: { ...tenants[idx].settings, ...settings },
+      updatedAt: new Date().toISOString(),
     };
-
-    const logs = loadOrSeedLogs();
-    writeJson(STORAGE_KEYS.attendance, [newLog, ...logs]);
-    return newLog;
-  }
-
-  async checkOut(input: CheckOutInput): Promise<AttendanceLog> {
-    const geoValidation = validateGeoPoint(input.location);
-    if (!geoValidation.valid) {
-      const firstError = Object.values(geoValidation.errors)[0] ?? 'Invalid GPS coordinates.';
-      throw new Error(firstError);
-    }
-
-    const logs = loadOrSeedLogs();
-    const index = logs.findIndex(
-      (log) => log.id === input.logId && log.employeeId === input.employeeId
-    );
-    if (index === -1) {
-      throw new Error('Open attendance session not found.');
-    }
-
-    const current = logs[index];
-    if (current.checkOutAt) {
-      throw new Error('This attendance session is already checked out.');
-    }
-
-    const checkOutAt = new Date().toISOString();
-    const updated: AttendanceLog = {
-      ...current,
-      checkOutAt,
-      checkOutLocation: input.location,
-      durationMinutes: calculateDurationMinutes(current.checkInAt, checkOutAt),
-      status: 'checked_out',
-      notes: input.notes?.trim()
-        ? current.notes
-          ? `${current.notes} | Out: ${input.notes.trim()}`
-          : input.notes.trim()
-        : current.notes,
-    };
-
-    const nextLogs = [...logs];
-    nextLogs[index] = updated;
-    writeJson(STORAGE_KEYS.attendance, nextLogs);
+    const next = [...tenants];
+    next[idx] = updated;
+    writeJson(KEYS.tenants, next);
+    bumpUsage(tenantId, { estimatedFirestoreWrites: 1 });
     return updated;
+  }
+
+  async getUsage(tenantId: string): Promise<TenantUsage> {
+    const map = loadUsageMap();
+    const base = map[tenantId] ?? createSeedUsage(tenantId);
+    const employees = loadEmployees().filter((e) => e.tenantId === tenantId);
+    const logs = loadLogs().filter((l) => l.tenantId === tenantId);
+    const photoCount = logs.reduce(
+      (sum, l) => sum + (l.checkInPhoto ? 1 : 0) + (l.checkOutPhoto ? 1 : 0),
+      0
+    );
+    const storageBytes = logs.reduce(
+      (sum, l) =>
+        sum + (l.checkInPhoto?.sizeBytes ?? 0) + (l.checkOutPhoto?.sizeBytes ?? 0),
+      0
+    );
+    return {
+      ...base,
+      employeeCount: employees.length,
+      attendanceRecordCount: logs.length,
+      photoCount,
+      estimatedStorageBytes: storageBytes,
+    };
+  }
+
+  async listAuditLogs(tenantId: string, limit = 25): Promise<AuditLogEntry[]> {
+    const all = readJson<AuditLogEntry[] | null>(KEYS.audit, null) ?? createSeedAuditLogs();
+    return all.filter((a) => a.tenantId === tenantId).slice(0, limit);
+  }
+
+  async resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }> {
+    const logs = loadLogs();
+    const kept = logs.filter((l) => l.tenantId !== tenantId);
+    const deletedRecords = logs.length - kept.length;
+    writeJson(KEYS.attendance, kept);
+
+    const employees = loadEmployees().map((emp) =>
+      emp.tenantId === tenantId ? { ...emp, activeSessionId: null } : emp
+    );
+    writeJson(KEYS.employees, employees);
+
+    const map = loadUsageMap();
+    map[tenantId] = {
+      ...(map[tenantId] ?? createSeedUsage(tenantId)),
+      attendanceRecordCount: 0,
+      photoCount: 0,
+      estimatedStorageBytes: 0,
+      lastUpdatedAt: new Date().toISOString(),
+    };
+    writeJson(KEYS.usage, map);
+
+    appendAudit({
+      tenantId,
+      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'system',
+      actorRole: 'owner',
+      action: 'ATTENDANCE_RESET',
+      targetType: 'tenant',
+      targetId: tenantId,
+      summary: `Cleared ${deletedRecords} tenant attendance records.`,
+    });
+    return { deletedRecords };
   }
 }
 
 export class LocalAuthRepository implements AuthRepository {
   async getCurrentUser(): Promise<AuthUser | null> {
-    return readJson<AuthUser | null>(STORAGE_KEYS.auth, null);
+    return readJson<AuthUser | null>(KEYS.auth, null);
   }
 
-  async signInWithGoogle(email: string): Promise<AuthUser> {
-    const emailError = validateEmail(email);
-    if (emailError) {
-      throw new Error(emailError);
+  async registerCompany(
+    input: RegisterCompanyInput
+  ): Promise<{ user: AuthUser; tenant: Tenant }> {
+    const validation = validateCompanyRegistration(input);
+    if (!validation.valid) {
+      throw new Error(Object.values(validation.errors)[0] ?? 'Invalid registration.');
+    }
+    const email = normalizeEmail(input.email);
+    const creds = loadCredentials();
+    if (creds.some((c) => normalizeEmail(c.email) === email)) {
+      throw new Error('An account with this email already exists.');
     }
 
-    const normalized = normalizeEmail(email);
-    if (normalized === ADMIN_DEMO_EMAIL) {
-      const adminUser: AuthUser = {
-        id: 'admin-1',
-        role: 'admin',
-        displayName: 'Operations Admin',
-        email: normalized,
-        phoneNumber: ADMIN_DEMO_PHONE,
-        provider: 'google',
-        employeeId: null,
-      };
-      writeJson(STORAGE_KEYS.auth, adminUser);
-      return adminUser;
-    }
+    const now = new Date().toISOString();
+    const tenantId = genId('tenant');
+    const ownerUid = genId('admin');
 
-    const employees = loadOrSeedEmployees();
-    const matched = employees.find((emp) => normalizeEmail(emp.email) === normalized);
-    if (!matched) {
-      throw new Error('No employee account matches this Gmail address.');
-    }
-    if (matched.status !== 'active') {
-      throw new Error('This employee account is inactive. Contact your administrator.');
-    }
-
-    const employeeUser: AuthUser = {
-      id: `user-${matched.id}`,
-      role: 'employee',
-      displayName: matched.fullName,
-      email: matched.email,
-      phoneNumber: matched.phoneNumber,
-      provider: 'google',
-      employeeId: matched.id,
+    const tenant: Tenant = {
+      id: tenantId,
+      companyCode: `${input.companyName
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 4)
+        .padEnd(4, 'X')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      ownerUid,
+      branding: {
+        appDisplayName: input.companyName.trim(),
+        companyName: input.companyName.trim(),
+        logoUrl: null,
+        primaryColor: '#2563eb',
+        secondaryColor: '#0f172a',
+      },
+      settings: {
+        timezone: input.timezone || DEFAULT_TIMEZONE,
+        lateCutoffMinutes: 570,
+        maxGpsAccuracyMeters: 150,
+        requirePhoneOtpVerification: false,
+        requirePhotoWatermark: true,
+        autoFlagIncompleteAfterHours: 16,
+        retentionDays: 365,
+      },
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
     };
-    writeJson(STORAGE_KEYS.auth, employeeUser);
-    return employeeUser;
+
+    const tenants = loadTenants();
+    writeJson(KEYS.tenants, [tenant, ...tenants]);
+
+    const cred: StoredCredential = {
+      tenantId,
+      userId: ownerUid,
+      role: 'owner',
+      displayName: input.adminName.trim(),
+      email,
+      employeeId: null,
+      employeeCode: null,
+      phoneNumber: null,
+      passwordHash: previewHash(input.password),
+    };
+    writeJson(KEYS.credentials, [cred, ...creds]);
+
+    const user: AuthUser = {
+      id: ownerUid,
+      tenantId,
+      role: 'owner',
+      displayName: input.adminName.trim(),
+      email,
+      phoneNumber: null,
+      provider: 'email',
+      employeeId: null,
+      employeeCode: null,
+      emailVerified: true,
+      phoneVerified: false,
+    };
+    writeJson(KEYS.auth, user);
+    bumpUsage(tenantId, { estimatedFirestoreWrites: 4, estimatedFunctionCalls: 1 });
+    appendAudit({
+      tenantId,
+      actorUid: ownerUid,
+      actorRole: 'owner',
+      action: 'COMPANY_CREATED',
+      targetType: 'tenant',
+      targetId: tenantId,
+      summary: `Registered company ${tenant.branding.companyName}`,
+    });
+
+    return { user, tenant };
+  }
+
+  async signInAdmin(email: string, password: string): Promise<AuthUser> {
+    const cleanEmail = normalizeEmail(email);
+    const cred = loadCredentials().find(
+      (c) => (c.role === 'owner' || c.role === 'admin') && normalizeEmail(c.email) === cleanEmail
+    );
+    if (!cred || cred.passwordHash !== previewHash(password)) {
+      throw new Error('Invalid email or password.');
+    }
+    const user: AuthUser = {
+      id: cred.userId,
+      tenantId: cred.tenantId,
+      role: cred.role,
+      displayName: cred.displayName,
+      email: cred.email,
+      phoneNumber: cred.phoneNumber,
+      provider: 'email',
+      employeeId: null,
+      employeeCode: null,
+      emailVerified: true,
+      phoneVerified: Boolean(cred.phoneNumber),
+    };
+    writeJson(KEYS.auth, user);
+    return user;
+  }
+
+  async signInWithGoogle(): Promise<AuthUser> {
+    const user: AuthUser = {
+      id: 'superadmin-local',
+      tenantId: DEFAULT_TENANT_ID,
+      role: 'superadmin',
+      displayName: 'Platform SuperAdmin',
+      email: ADMIN_DEMO_EMAIL,
+      phoneNumber: null,
+      provider: 'google',
+      employeeId: null,
+      employeeCode: null,
+      emailVerified: true,
+      phoneVerified: false,
+    };
+    writeJson(KEYS.auth, user);
+    return user;
+  }
+
+  async signInEmployee(
+    companyCode: string,
+    identifier: string,
+    password: string
+  ): Promise<AuthUser> {
+    const raw = identifier.trim();
+    if (!companyCode.trim() || !raw || !password) {
+      throw new Error('Enter Company Code, Employee ID or mobile, and password.');
+    }
+
+    const cleanCompany = companyCode.trim().toUpperCase();
+    const tenant = loadTenants().find((t) => t.companyCode.toUpperCase() === cleanCompany);
+    if (!tenant) {
+      throw new Error('Invalid company code or credentials.');
+    }
+
+    const codeCandidate = normalizeEmployeeCode(raw);
+    const phoneCandidate = normalizePhone(raw);
+
+    const cred = loadCredentials().find((c) => {
+      if (c.role !== 'employee' || c.tenantId !== tenant.id) return false;
+      if (c.employeeCode && normalizeEmployeeCode(c.employeeCode) === codeCandidate) return true;
+      if (c.phoneNumber && normalizePhone(c.phoneNumber) === phoneCandidate) return true;
+      return false;
+    });
+
+    if (!cred || cred.passwordHash !== previewHash(password)) {
+      throw new Error('Invalid Employee ID / mobile number or password.');
+    }
+
+    const emp = loadEmployees().find(
+      (e) => e.tenantId === cred.tenantId && e.id === cred.employeeId
+    );
+    if (!emp) throw new Error('Employee account not found.');
+    if (emp.status === 'inactive') {
+      throw new Error('Your account is deactivated. Contact your admin.');
+    }
+    if (emp.status === 'pending_verification') {
+      throw new Error('Mobile verification required before sign-in.');
+    }
+
+    const user: AuthUser = {
+      id: cred.userId,
+      tenantId: cred.tenantId,
+      role: 'employee',
+      displayName: emp.fullName,
+      email: emp.email || null,
+      phoneNumber: emp.phoneNumber,
+      provider: raw.includes('+') || /^\d/.test(raw) ? 'phone' : 'employee_id',
+      employeeId: emp.id,
+      employeeCode: emp.employeeCode,
+      emailVerified: false,
+      phoneVerified: emp.phoneVerified,
+    };
+    writeJson(KEYS.auth, user);
+    return user;
   }
 
   async requestPhoneOtp(
     phoneNumber: string
-  ): Promise<{ verificationId: string; demoCode: string }> {
+  ): Promise<{ verificationId: string; demoCode?: string; cooldownSeconds: number }> {
     const phoneError = validatePhone(phoneNumber);
-    if (phoneError) {
-      throw new Error(phoneError);
+    if (phoneError) throw new Error(phoneError);
+
+    const existing = readJson<PendingOtp | null>(KEYS.otp, null);
+    if (existing && Date.now() < existing.resendAllowedAt) {
+      const wait = Math.ceil((existing.resendAllowedAt - Date.now()) / 1000);
+      throw new Error(`Please wait ${wait}s before requesting another code.`);
     }
 
     const normalized = normalizePhone(phoneNumber);
-    const employees = loadOrSeedEmployees();
-    const isAdmin = normalized === normalizePhone(ADMIN_DEMO_PHONE);
-    const matched = employees.find((emp) => normalizePhone(emp.phoneNumber) === normalized);
-
-    if (!isAdmin && !matched) {
-      throw new Error('No admin or employee account matches this phone number.');
-    }
-    if (matched && matched.status !== 'active') {
-      throw new Error('This employee account is inactive. Contact your administrator.');
-    }
+    const emp = loadEmployees().find((e) => normalizePhone(e.phoneNumber) === normalized);
+    if (!emp) throw new Error('No employee found for this mobile number.');
+    if (emp.status === 'inactive') throw new Error('Account is inactive.');
 
     const pending: PendingOtp = {
-      verificationId: generateId('otp'),
+      verificationId: genId('otp'),
       phoneNumber: normalized,
       code: '482910',
       expiresAt: Date.now() + 5 * 60 * 1000,
+      resendAllowedAt: Date.now() + 30 * 1000,
     };
-    writeJson(STORAGE_KEYS.pendingOtp, pending);
-    return { verificationId: pending.verificationId, demoCode: pending.code };
+    writeJson(KEYS.otp, pending);
+    return {
+      verificationId: pending.verificationId,
+      demoCode: pending.code,
+      cooldownSeconds: 30,
+    };
   }
 
-  async verifyPhoneOtp(verificationId: string, code: string): Promise<AuthUser> {
-    const otpError = validateOtp(code);
-    if (otpError) {
-      throw new Error(otpError);
-    }
+  async verifyPhoneOtp(verificationId: string, code: string): Promise<Employee> {
+    const otpErr = validateOtp(code);
+    if (otpErr) throw new Error(otpErr);
 
-    const pending = readJson<PendingOtp | null>(STORAGE_KEYS.pendingOtp, null);
+    const pending = readJson<PendingOtp | null>(KEYS.otp, null);
     if (!pending || pending.verificationId !== verificationId) {
-      throw new Error('Verification session expired. Request a new OTP code.');
+      throw new Error('Verification session expired.');
     }
     if (Date.now() > pending.expiresAt) {
-      window.localStorage.removeItem(STORAGE_KEYS.pendingOtp);
-      throw new Error('OTP code expired. Request a new code.');
+      window.localStorage.removeItem(KEYS.otp);
+      throw new Error('Verification code expired.');
     }
     if (code.trim() !== pending.code) {
-      throw new Error('Incorrect OTP code. Please try again.');
+      throw new Error('Incorrect verification code.');
     }
+    window.localStorage.removeItem(KEYS.otp);
 
-    window.localStorage.removeItem(STORAGE_KEYS.pendingOtp);
-
-    if (pending.phoneNumber === normalizePhone(ADMIN_DEMO_PHONE)) {
-      const adminUser: AuthUser = {
-        id: 'admin-1',
-        role: 'admin',
-        displayName: 'Operations Admin',
-        email: ADMIN_DEMO_EMAIL,
-        phoneNumber: ADMIN_DEMO_PHONE,
-        provider: 'phone',
-        employeeId: null,
-      };
-      writeJson(STORAGE_KEYS.auth, adminUser);
-      return adminUser;
-    }
-
-    const employees = loadOrSeedEmployees();
-    const matched = employees.find(
-      (emp) => normalizePhone(emp.phoneNumber) === pending.phoneNumber
+    const employees = loadEmployees();
+    const idx = employees.findIndex(
+      (e) => normalizePhone(e.phoneNumber) === pending.phoneNumber
     );
-    if (!matched) {
-      throw new Error('Employee profile not found.');
-    }
+    if (idx === -1) throw new Error('Employee not found.');
 
-    const employeeUser: AuthUser = {
-      id: `user-${matched.id}`,
-      role: 'employee',
-      displayName: matched.fullName,
-      email: matched.email,
-      phoneNumber: matched.phoneNumber,
-      provider: 'phone',
-      employeeId: matched.id,
+    const updated: Employee = {
+      ...employees[idx],
+      phoneVerified: true,
+      status: 'active',
+      updatedAt: new Date().toISOString(),
     };
-    writeJson(STORAGE_KEYS.auth, employeeUser);
-    return employeeUser;
+    const next = [...employees];
+    next[idx] = updated;
+    writeJson(KEYS.employees, next);
+    return updated;
   }
 
   async signOut(): Promise<void> {
-    window.localStorage.removeItem(STORAGE_KEYS.auth);
+    window.localStorage.removeItem(KEYS.auth);
+  }
+}
+
+export class LocalEmployeeRepository implements EmployeeRepository {
+  async listEmployees(tenantId: string): Promise<Employee[]> {
+    bumpUsage(tenantId, { estimatedFirestoreReads: 1 });
+    return loadEmployees()
+      .filter((e) => e.tenantId === tenantId)
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+
+  async getEmployeeById(tenantId: string, id: string): Promise<Employee | null> {
+    return loadEmployees().find((e) => e.tenantId === tenantId && e.id === id) ?? null;
+  }
+
+  async createEmployee(tenantId: string, input: CreateEmployeeInput): Promise<Employee> {
+    const validation = validateEmployeeInput(input);
+    if (!validation.valid) {
+      throw new Error(Object.values(validation.errors)[0] ?? 'Invalid employee input.');
+    }
+    const password = input.password?.trim() || EMPLOYEE_DEMO_PASSWORD;
+    const passError = validatePassword(password);
+    if (passError) throw new Error(passError);
+
+    const all = loadEmployees();
+    const tenantEmps = all.filter((e) => e.tenantId === tenantId);
+    const phone = normalizePhone(input.phoneNumber);
+    const email = input.email ? normalizeEmail(input.email) : '';
+    const code = input.employeeCode
+      ? normalizeEmployeeCode(input.employeeCode)
+      : `FT-${tenantEmps.length + 101}`;
+
+    if (tenantEmps.some((e) => normalizePhone(e.phoneNumber) === phone)) {
+      throw new Error('Mobile number already exists in this company.');
+    }
+    if (tenantEmps.some((e) => normalizeEmployeeCode(e.employeeCode) === code)) {
+      throw new Error('Employee ID already exists in this company.');
+    }
+
+    const tenant = loadTenants().find((t) => t.id === tenantId);
+    const requireOtp = tenant?.settings.requirePhoneOtpVerification ?? false;
+    const now = new Date().toISOString();
+    const id = genId('emp');
+    const uid = genId('uid');
+
+    const employee: Employee = {
+      id,
+      tenantId,
+      uid,
+      employeeCode: code,
+      fullName: input.fullName.trim(),
+      email,
+      phoneNumber: phone,
+      phoneVerified: !requireOtp,
+      department: (input.department ?? '').trim() || 'Field Ops',
+      designation: (input.designation ?? '').trim() || 'Field Staff',
+      assignedZone: (input.assignedZone ?? '').trim() || 'General Zone',
+      status: requireOtp ? 'pending_verification' : 'active',
+      activeSessionId: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    writeJson(KEYS.employees, [employee, ...all]);
+    const creds = loadCredentials();
+    writeJson(KEYS.credentials, [
+      {
+        tenantId,
+        userId: uid,
+        role: 'employee',
+        displayName: employee.fullName,
+        email: employee.email,
+        employeeId: id,
+        employeeCode: code,
+        phoneNumber: phone,
+        passwordHash: previewHash(password),
+      },
+      ...creds,
+    ]);
+
+    bumpUsage(tenantId, {
+      employeeCount: 1,
+      estimatedFirestoreWrites: 3,
+      estimatedFunctionCalls: 1,
+    });
+    appendAudit({
+      tenantId,
+      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
+      actorRole: 'admin',
+      action: 'EMPLOYEE_CREATED',
+      targetType: 'employee',
+      targetId: id,
+      summary: `Created ${code} (${employee.fullName})`,
+    });
+    return employee;
+  }
+
+  async updateEmployee(
+    tenantId: string,
+    id: string,
+    input: UpdateEmployeeInput
+  ): Promise<Employee> {
+    const all = loadEmployees();
+    const idx = all.findIndex((e) => e.tenantId === tenantId && e.id === id);
+    if (idx === -1) throw new Error('Employee not found.');
+
+    const current = all[idx];
+    const updated: Employee = {
+      ...current,
+      fullName: input.fullName !== undefined ? input.fullName.trim() : current.fullName,
+      email: input.email !== undefined ? normalizeEmail(input.email) : current.email,
+      phoneNumber:
+        input.phoneNumber !== undefined ? normalizePhone(input.phoneNumber) : current.phoneNumber,
+      department: input.department !== undefined ? input.department.trim() : current.department,
+      designation:
+        input.designation !== undefined ? input.designation.trim() : current.designation,
+      assignedZone:
+        input.assignedZone !== undefined ? input.assignedZone.trim() : current.assignedZone,
+      status: input.status ?? current.status,
+      phoneVerified: input.phoneVerified ?? current.phoneVerified,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const next = [...all];
+    next[idx] = updated;
+    writeJson(KEYS.employees, next);
+    bumpUsage(tenantId, { estimatedFirestoreWrites: 1 });
+    return updated;
+  }
+
+  async deactivateEmployee(tenantId: string, id: string): Promise<Employee> {
+    return this.updateEmployee(tenantId, id, { status: 'inactive' });
+  }
+
+  async reactivateEmployee(tenantId: string, id: string): Promise<Employee> {
+    return this.updateEmployee(tenantId, id, { status: 'active' });
+  }
+
+  async resetEmployeePassword(
+    tenantId: string,
+    id: string,
+    newPassword: string
+  ): Promise<void> {
+    const passError = validatePassword(newPassword);
+    if (passError) throw new Error(passError);
+    const creds = loadCredentials();
+    const idx = creds.findIndex((c) => c.tenantId === tenantId && c.employeeId === id);
+    if (idx === -1) throw new Error('Employee credentials not found.');
+    const next = [...creds];
+    next[idx] = { ...next[idx], passwordHash: previewHash(newPassword) };
+    writeJson(KEYS.credentials, next);
+    appendAudit({
+      tenantId,
+      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
+      actorRole: 'admin',
+      action: 'EMPLOYEE_PASSWORD_RESET',
+      targetType: 'employee',
+      targetId: id,
+      summary: `Reset password for ${next[idx].employeeCode ?? id}`,
+    });
+  }
+
+  async deleteEmployee(tenantId: string, id: string): Promise<void> {
+    const all = loadEmployees();
+    const target = all.find((e) => e.tenantId === tenantId && e.id === id);
+    if (!target) throw new Error('Employee not found.');
+    writeJson(
+      KEYS.employees,
+      all.filter((e) => !(e.tenantId === tenantId && e.id === id))
+    );
+    const creds = loadCredentials().filter(
+      (c) => !(c.tenantId === tenantId && c.employeeId === id)
+    );
+    writeJson(KEYS.credentials, creds);
+    bumpUsage(tenantId, { estimatedFirestoreWrites: 2 });
+    appendAudit({
+      tenantId,
+      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
+      actorRole: 'admin',
+      action: 'EMPLOYEE_DELETED',
+      targetType: 'employee',
+      targetId: id,
+      summary: `Deleted ${target.employeeCode} (${target.fullName})`,
+    });
+  }
+}
+
+export class LocalAttendanceRepository implements AttendanceRepository {
+  async listLogs(tenantId: string, filter?: AttendanceFilter): Promise<AttendanceLog[]> {
+    bumpUsage(tenantId, { estimatedFirestoreReads: 1 });
+    return loadLogs()
+      .filter((log) => {
+        if (log.tenantId !== tenantId) return false;
+        if (filter?.employeeId && log.employeeId !== filter.employeeId) return false;
+        if (filter?.date && log.workDate !== filter.date) return false;
+        if (filter?.dateFrom && log.workDate < filter.dateFrom) return false;
+        if (filter?.dateTo && log.workDate > filter.dateTo) return false;
+        if (
+          filter?.sessionStatus &&
+          filter.sessionStatus !== 'all' &&
+          log.sessionStatus !== filter.sessionStatus
+        ) {
+          return false;
+        }
+        if (
+          filter?.punctuality &&
+          filter.punctuality !== 'all' &&
+          log.punctuality !== filter.punctuality
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.checkInAt).getTime() - new Date(a.checkInAt).getTime());
+  }
+
+  async listDailySummaries(tenantId: string, yearMonth: string): Promise<DailySummary[]> {
+    const employees = loadEmployees().filter((e) => e.tenantId === tenantId);
+    const logs = loadLogs().filter(
+      (l) => l.tenantId === tenantId && l.workDate.startsWith(yearMonth)
+    );
+    return Array.from(computeDailySummaries(tenantId, employees, logs).values());
+  }
+
+  async getOpenLogForEmployee(
+    tenantId: string,
+    employeeId: string
+  ): Promise<AttendanceLog | null> {
+    return (
+      loadLogs().find(
+        (l) => l.tenantId === tenantId && l.employeeId === employeeId && l.checkOutAt === null
+      ) ?? null
+    );
+  }
+
+  async checkIn(input: CheckInInput): Promise<AttendanceLog> {
+    const tenant = loadTenants().find((t) => t.id === input.tenantId);
+    if (!tenant) throw new Error('Company tenant not found.');
+
+    const geoValidation = validateGeoPoint(
+      input.location,
+      tenant.settings.maxGpsAccuracyMeters
+    );
+    if (!geoValidation.valid) {
+      throw new Error(Object.values(geoValidation.errors)[0] ?? 'Invalid GPS fix.');
+    }
+
+    const employees = loadEmployees();
+    const empIdx = employees.findIndex(
+      (e) => e.tenantId === input.tenantId && e.id === input.employeeId
+    );
+    if (empIdx === -1) throw new Error('Employee not found.');
+    const emp = employees[empIdx];
+    if (emp.status !== 'active') throw new Error('Account is not active.');
+
+    const open = await this.getOpenLogForEmployee(input.tenantId, input.employeeId);
+    if (open) {
+      throw new Error('Already checked in. Check out first.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const workDate = toTimezoneDateKey(nowIso, tenant.settings.timezone);
+    const punctuality = evaluatePunctuality(
+      nowIso,
+      tenant.settings.lateCutoffMinutes,
+      tenant.settings.timezone
+    );
+    const sessionId = genId('sess');
+
+    const log: AttendanceLog = {
+      id: sessionId,
+      tenantId: input.tenantId,
+      employeeId: emp.id,
+      employeeUid: emp.uid ?? emp.id,
+      employeeCode: emp.employeeCode,
+      workDate,
+      checkInAt: nowIso,
+      checkOutAt: null,
+      checkInClientAt: input.location.capturedAt,
+      checkOutClientAt: null,
+      checkInLocation: input.location,
+      checkOutLocation: null,
+      checkInPhoto: {
+        storagePath: `tenants/${input.tenantId}/attendance/${emp.uid ?? emp.id}/${sessionId}/check_in_original.jpg`,
+        previewUrl: input.photo.previewUrl,
+        watermarkPath: input.photo.watermarkPreviewUrl
+          ? `tenants/${input.tenantId}/attendance/${emp.uid ?? emp.id}/${sessionId}/check_in_watermark.jpg`
+          : null,
+        watermarkPreviewUrl: input.photo.watermarkPreviewUrl ?? null,
+        sizeBytes: input.photo.sizeBytes,
+        mimeType: input.photo.mimeType,
+        capturedAt: input.photo.capturedAt,
+      },
+      checkOutPhoto: null,
+      durationMinutes: null,
+      sessionStatus: 'working',
+      punctuality,
+      notes: (input.notes ?? '').trim(),
+      correctionCount: 0,
+      updatedAt: nowIso,
+    };
+
+    writeJson(KEYS.attendance, [log, ...loadLogs()]);
+    const nextEmps = [...employees];
+    nextEmps[empIdx] = { ...emp, activeSessionId: sessionId, updatedAt: nowIso };
+    writeJson(KEYS.employees, nextEmps);
+
+    bumpUsage(input.tenantId, {
+      attendanceRecordCount: 1,
+      photoCount: 1,
+      uploadCount: 1,
+      estimatedStorageBytes: input.photo.sizeBytes,
+      estimatedFirestoreWrites: 3,
+      estimatedFunctionCalls: 1,
+    });
+
+    return log;
+  }
+
+  async checkOut(input: CheckOutInput): Promise<AttendanceLog> {
+    const tenant = loadTenants().find((t) => t.id === input.tenantId);
+    if (!tenant) throw new Error('Company tenant not found.');
+
+    const geoValidation = validateGeoPoint(
+      input.location,
+      tenant.settings.maxGpsAccuracyMeters
+    );
+    if (!geoValidation.valid) {
+      throw new Error(Object.values(geoValidation.errors)[0] ?? 'Invalid GPS fix.');
+    }
+
+    const logs = loadLogs();
+    const idx = logs.findIndex(
+      (l) =>
+        l.tenantId === input.tenantId &&
+        l.id === input.sessionId &&
+        l.employeeId === input.employeeId
+    );
+    if (idx === -1) throw new Error('Active session not found.');
+    const current = logs[idx];
+    if (current.checkOutAt) throw new Error('Session already checked out.');
+
+    const nowIso = new Date().toISOString();
+    const durationMinutes = calculateDurationMinutes(current.checkInAt, nowIso);
+    // IMPORTANT: Keep `current.punctuality` intact when checking out!
+    const updated: AttendanceLog = {
+      ...current,
+      checkOutAt: nowIso,
+      checkOutClientAt: input.location.capturedAt,
+      checkOutLocation: input.location,
+      checkOutPhoto: {
+        storagePath: `tenants/${input.tenantId}/attendance/${current.employeeUid}/${current.id}/check_out_original.jpg`,
+        previewUrl: input.photo.previewUrl,
+        watermarkPath: input.photo.watermarkPreviewUrl
+          ? `tenants/${input.tenantId}/attendance/${current.employeeUid}/${current.id}/check_out_watermark.jpg`
+          : null,
+        watermarkPreviewUrl: input.photo.watermarkPreviewUrl ?? null,
+        sizeBytes: input.photo.sizeBytes,
+        mimeType: input.photo.mimeType,
+        capturedAt: input.photo.capturedAt,
+      },
+      durationMinutes,
+      sessionStatus: 'completed',
+      notes: input.notes?.trim()
+        ? current.notes
+          ? `${current.notes} | Out: ${input.notes.trim()}`
+          : input.notes.trim()
+        : current.notes,
+      updatedAt: nowIso,
+    };
+
+    const nextLogs = [...logs];
+    nextLogs[idx] = updated;
+    writeJson(KEYS.attendance, nextLogs);
+
+    const employees = loadEmployees().map((e) =>
+      e.tenantId === input.tenantId && e.id === input.employeeId
+        ? { ...e, activeSessionId: null, updatedAt: nowIso }
+        : e
+    );
+    writeJson(KEYS.employees, employees);
+
+    bumpUsage(input.tenantId, {
+      photoCount: 1,
+      uploadCount: 1,
+      estimatedStorageBytes: input.photo.sizeBytes,
+      estimatedFirestoreWrites: 3,
+      estimatedFunctionCalls: 1,
+    });
+
+    return updated;
+  }
+
+  async correctAttendance(input: AttendanceCorrectionInput): Promise<AttendanceLog> {
+    if (!input.reason.trim()) throw new Error('Correction reason is required.');
+    const logs = loadLogs();
+    const idx = logs.findIndex(
+      (l) => l.tenantId === input.tenantId && l.id === input.sessionId
+    );
+    if (idx === -1) throw new Error('Attendance session not found.');
+
+    const current = logs[idx];
+    const checkInAt = input.checkInAt ?? current.checkInAt;
+    const checkOutAt = input.checkOutAt !== undefined ? input.checkOutAt : current.checkOutAt;
+    const durationMinutes =
+      checkOutAt !== null ? calculateDurationMinutes(checkInAt, checkOutAt) : null;
+
+    const updated: AttendanceLog = {
+      ...current,
+      checkInAt,
+      checkOutAt,
+      durationMinutes,
+      sessionStatus:
+        input.sessionStatus ?? (checkOutAt ? 'completed' : current.sessionStatus),
+      punctuality: input.punctuality ?? current.punctuality,
+      correctionCount: current.correctionCount + 1,
+      notes: `${current.notes ? `${current.notes} | ` : ''}Admin edit: ${input.reason.trim()}`,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const next = [...logs];
+    next[idx] = updated;
+    writeJson(KEYS.attendance, next);
+    appendAudit({
+      tenantId: input.tenantId,
+      actorUid: readJson<AuthUser | null>(KEYS.auth, null)?.id ?? 'admin',
+      actorRole: 'admin',
+      action: 'ATTENDANCE_CORRECTED',
+      targetType: 'attendance_session',
+      targetId: current.id,
+      summary: `Corrected ${current.employeeCode} (${current.workDate}): ${input.reason.trim()}`,
+    });
+    return updated;
   }
 }
 
 export const defaultAuthRepository: AuthRepository = new LocalAuthRepository();
+export const defaultTenantRepository: TenantRepository = new LocalTenantRepository();
 export const defaultEmployeeRepository: EmployeeRepository = new LocalEmployeeRepository();
 export const defaultAttendanceRepository: AttendanceRepository = new LocalAttendanceRepository();
