@@ -14,6 +14,7 @@ import type {
   DailySummary,
   Employee,
   ManagedTenant,
+  ManagedTenantPatch,
   Tenant,
   TenantAdmin,
   TenantBranding,
@@ -55,6 +56,10 @@ export interface PlatformRepository {
   /** Usage totals as last reported by each company. */
   listUsage(): Promise<CompanyUsage[]>;
   createTenant(input: CreateTenantInput): Promise<{ tenantId: string; companyCode: string }>;
+  /** Renames/re-colours a company, or suspends/reactivates it. */
+  updateTenant(tenantId: string, patch: ManagedTenantPatch): Promise<void>;
+  /** Deletes a company that has no owner or admins left, and frees its company code. */
+  deleteTenant(tenantId: string): Promise<void>;
 }
 
 export interface EmployeeRepository {

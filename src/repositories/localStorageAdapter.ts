@@ -21,6 +21,7 @@ import type {
   DailySummary,
   Employee,
   ManagedTenant,
+  ManagedTenantPatch,
   RegisterCompanyInput,
   Tenant,
   TenantAdmin,
@@ -490,6 +491,37 @@ export class LocalPlatformRepository implements PlatformRepository {
         admins: await tenantRepo.listAdmins(t.id),
       }))
     );
+  }
+
+  async updateTenant(tenantId: string, patch: ManagedTenantPatch): Promise<void> {
+    const tenants = loadTenants();
+    const current = tenants.find((t) => t.id === tenantId);
+    if (!current) throw new Error('Company not found.');
+    const branding = { ...current.branding };
+    if (patch.companyName !== undefined) {
+      const name = patch.companyName.trim();
+      if (name.length < 2 || name.length > 80) throw new Error('Company name must be 2 to 80 characters.');
+      if (branding.appDisplayName === branding.companyName) branding.appDisplayName = name;
+      branding.companyName = name;
+    }
+    if (patch.primaryColor !== undefined) {
+      if (validateHexColor(patch.primaryColor)) throw new Error('Pick a valid colour.');
+      branding.primaryColor = patch.primaryColor;
+    }
+    const updated: Tenant = {
+      ...current,
+      branding,
+      status: patch.status ?? current.status,
+      updatedAt: new Date().toISOString(),
+    };
+    writeJson(KEYS.tenants, tenants.map((t) => (t.id === tenantId ? updated : t)));
+  }
+
+  async deleteTenant(tenantId: string): Promise<void> {
+    if (loadCredentials().some((c) => c.tenantId === tenantId && c.role !== 'employee')) {
+      throw new Error('Remove the owner and admins of this company first.');
+    }
+    writeJson(KEYS.tenants, loadTenants().filter((t) => t.id !== tenantId));
   }
 
   async createTenant(input: CreateTenantInput): Promise<{ tenantId: string; companyCode: string }> {

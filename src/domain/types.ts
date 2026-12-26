@@ -36,7 +36,7 @@ export interface Tenant {
   ownerUid: string;
   branding: TenantBranding;
   settings: TenantSettings;
-  status: 'active' | 'deleting';
+  status: 'active' | 'suspended' | 'deleting';
   createdAt: string;
   updatedAt: string;
 }
@@ -61,6 +61,13 @@ export interface ManagedTenant {
   status: string;
   createdAt: string | null;
   admins: TenantAdmin[];
+}
+
+/** What the platform operator may change on a company. */
+export interface ManagedTenantPatch {
+  companyName?: string;
+  primaryColor?: string;
+  status?: 'active' | 'suspended';
 }
 
 export interface CreateTenantInput {

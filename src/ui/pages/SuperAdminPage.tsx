@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Building2, ExternalLink, LogOut, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Building2, ExternalLink, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { formatBytes } from '../../domain/geo';
 import { getRoleLabel } from '../../domain/rbac';
@@ -46,6 +46,10 @@ export function SuperAdminPage() {
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [usage, setUsage] = useState<CompanyUsage[]>([]);
+  const [editTarget, setEditTarget] = useState<ManagedTenant | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editColor, setEditColor] = useState('#2563eb');
+  const [editError, setEditError] = useState<string | null>(null);
 
   const stats = useMemo(() => {
     const people = tenants.flatMap((t) => t.admins);
@@ -149,6 +153,54 @@ export function SuperAdminPage() {
       await tenantRepository.inviteAdmin(tenant.id, email, role);
       setNewAdminByTenant((prev) => ({ ...prev, [tenant.id]: '' }));
     });
+  };
+
+  const openEdit = (tenant: ManagedTenant) => {
+    setEditTarget(tenant);
+    setEditName(tenant.companyName);
+    setEditColor(tenant.primaryColor);
+    setEditError(null);
+  };
+
+  const handleSaveEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setEditError(null);
+    setBusy(true);
+    try {
+      await platformRepository.updateTenant(editTarget.id, { companyName: editName, primaryColor: editColor });
+      await loadTenants();
+      setEditTarget(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleSuspend = (tenant: ManagedTenant) => {
+    const suspend = tenant.status !== 'suspended';
+    const question = suspend
+      ? `Suspend ${tenant.companyName}? Its owner, admins and employees are locked out until you reactivate it. No data is deleted.`
+      : `Reactivate ${tenant.companyName}? Everyone in it can use FieldTrack again.`;
+    if (!window.confirm(question)) return;
+    void runAdminChange(() => platformRepository.updateTenant(tenant.id, { status: suspend ? 'suspended' : 'active' }));
+  };
+
+  const handleDeleteTenant = (tenant: ManagedTenant) => {
+    if (tenant.admins.some((a) => a.status === 'active')) {
+      setPageError(`Remove the owner and admins of ${tenant.companyName} first, then delete it.`);
+      return;
+    }
+    const typed = window.prompt(
+      `Delete ${tenant.companyName} for good? Pending invitations are cancelled and the code ${tenant.companyCode} is freed. This cannot be undone.\n\nType the company code to confirm:`
+    );
+    if (typed === null) return;
+    if (typed.trim().toUpperCase() !== tenant.companyCode.toUpperCase()) {
+      setPageError('The company code did not match. Nothing was deleted.');
+      return;
+    }
+    void runAdminChange(() => platformRepository.deleteTenant(tenant.id));
   };
 
   const handleRemoveAdmin = (tenantId: string, email: string) => {
@@ -340,13 +392,44 @@ export function SuperAdminPage() {
                           : 'bg-amber-50 text-amber-700 ring-amber-600/20'
                       }`}
                     >
-                      {t.status === 'active' ? 'Active' : t.status}
+                      {t.status === 'active' ? 'Active' : t.status === 'suspended' ? 'Suspended' : t.status}
                     </span>
                     <CopyButton
                       label="Copy login details"
                       text={`FieldTrack for ${t.companyName}\nAdmin login: ${adminLoginUrl}\nCompany code (for employees): ${t.companyCode}`}
                     />
                   </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 border-t border-slate-100 px-4 py-2.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => openEdit(t)}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit name and colour
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleToggleSuspend(t)}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    {t.status === 'suspended' ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                    {t.status === 'suspended' ? 'Reactivate' : 'Suspend'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleDeleteTenant(t)}
+                    aria-label={`Delete company ${t.companyName}`}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-rose-200 px-3.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete company
+                  </button>
                 </div>
 
                 <p className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-600 tabular-nums">
@@ -431,6 +514,54 @@ export function SuperAdminPage() {
           })
         )}
       </main>
+
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true" aria-labelledby="edit-company-title">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 id="edit-company-title" className="text-base font-semibold text-slate-900">
+                Edit {editTarget.companyCode}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                aria-label="Close"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {editError && (
+              <div role="alert" className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {editError}
+              </div>
+            )}
+            <form onSubmit={handleSaveEdit} className="mt-4 space-y-3">
+              <Field label="Company name" required value={editName} onChange={(e) => setEditName(e.target.value)} />
+              <label className="flex h-11 items-center justify-between rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700">
+                Brand colour
+                <input
+                  type="color"
+                  value={editColor}
+                  onChange={(e) => setEditColor(e.target.value)}
+                  className="h-9 w-12 cursor-pointer border-0"
+                />
+              </label>
+              <p className="text-[11px] text-slate-500">
+                The company code cannot be changed: employees sign in with it. Attendance rules stay with the
+                company owner.
+              </p>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {busy ? 'Saving...' : 'Save'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {modalOpen && (
         <div

@@ -72,6 +72,15 @@ them, but it **cannot read** a company's employees, attendance or photos.
 | Owner / Admin | `/#/admin/login` → lands on `/#/admin` | The invited Google account, or email + password if provisioned |
 | Employee | `/#/login` → lands on `/#/field` | Company Code + Employee ID or mobile + password |
 
+### What the SuperAdmin can do to a company
+
+From the console at `/#/superadmin`: create a company, invite or remove its owner and admins,
+**edit** its name and brand colour, **suspend / reactivate** it (while suspended, the rules
+refuse every read and write of its data and the app shows "This company is paused"), and
+**delete** it once its owner and admins have been removed (pending invitations are cancelled
+and the company code is freed). The SuperAdmin still cannot read a company's employees,
+attendance or photos, and cannot change its attendance policy or company code.
+
 ### How a person gets a role
 
 - **SuperAdmin:** a `platform_admins/{email}` document created in the Firebase Console (step 2.4).

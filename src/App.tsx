@@ -29,7 +29,7 @@ function RequirePermission({
   permission: Permission;
   children: ReactNode;
 }) {
-  const { user, loading, error, can } = useApp();
+  const { user, tenant, loading, error, can, signOut } = useApp();
 
   if (loading) {
     return (
@@ -42,6 +42,26 @@ function RequirePermission({
   if (!user) {
     const employeeArea = ROLE_PERMISSIONS.employee.includes(permission);
     return <Navigate to={employeeArea ? '/login' : '/admin/login'} replace />;
+  }
+
+  // The platform operator has frozen this company: its data is locked for everyone in it.
+  if (tenant?.status === 'suspended' && user.role !== 'superadmin') {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 px-6 text-center">
+        <h1 className="text-lg font-semibold text-slate-900">This company is paused</h1>
+        <p className="max-w-xs text-sm text-slate-600">
+          {tenant.branding.companyName} cannot use FieldTrack right now. Please contact the person who
+          set up FieldTrack for your company.
+        </p>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="mt-2 h-11 rounded-full bg-slate-900 px-6 text-sm font-semibold text-white hover:bg-slate-800"
+        >
+          Sign out
+        </button>
+      </div>
+    );
   }
 
   // Signed in, but this area belongs to another role: send them to their own home.

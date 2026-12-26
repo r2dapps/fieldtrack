@@ -44,8 +44,19 @@ service cloud.firestore {
       return get(profilePath(request.auth.uid)).data;
     }
 
-    function inTenant(tenantId) {
+    // Belongs to the company, whether or not the company is currently suspended.
+    function isMember(tenantId) {
       return hasProfile() && me().tenantId == tenantId;
+    }
+
+    // A company the platform operator has suspended is frozen: nobody in it can read or
+    // write its data until it is reactivated. A deleted company fails this check too.
+    function tenantActive(tenantId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('status', 'active') != 'suspended';
+    }
+
+    function inTenant(tenantId) {
+      return isMember(tenantId) && tenantActive(tenantId);
     }
 
     function isOwner(tenantId) {
@@ -167,7 +178,7 @@ service cloud.firestore {
         && request.resource.data.photoCount is int && request.resource.data.photoCount >= 0
         && request.resource.data.photoBytes is int && request.resource.data.photoBytes >= 0
         && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
+      allow delete: if isSuperAdmin() && !existsAfter(tenantPath(tenantId));
     }
 
     // Reserves a company code and lets the employee login screen find the company.
@@ -178,7 +189,9 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['tenantId', 'companyCode', 'createdAt'])
         && request.resource.data.companyCode == code
         && getAfter(tenantPath(request.resource.data.tenantId)).data.companyCode == code;
-      allow update, delete: if false;
+      allow update: if false;
+      // A code is freed only together with the company it belongs to.
+      allow delete: if isSuperAdmin() && !existsAfter(tenantPath(resource.data.tenantId));
     }
 
     // Maps "<tenantId>:code:<EMPLOYEE ID>" / "<tenantId>:phone:<number>" to the private
@@ -260,7 +273,9 @@ service cloud.firestore {
 
     // ---------------------------------------------------------------- company
     match /tenants/{tenantId} {
-      allow get: if isSuperAdmin() || inTenant(tenantId);
+      // Members can still read a suspended company's document, so the app can tell them why
+      // nothing else opens.
+      allow get: if isSuperAdmin() || isMember(tenantId);
       allow list: if isSuperAdmin();
 
       // Only the platform operator creates companies. A company starts without an owner,
@@ -286,9 +301,16 @@ service cloud.firestore {
         || (isSuperAdmin()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUid', 'adminEmails', 'id', 'updatedAt'])
           && request.resource.data.ownerUid == ''
-          && request.resource.data.id == tenantId);
+          && request.resource.data.id == tenantId)
+        // The platform operator can rename/re-colour a company and suspend or reactivate it.
+        // Attendance policy stays the owner's.
+        || (isSuperAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['branding', 'status', 'updatedAt'])
+          && isValidBranding(request.resource.data.branding)
+          && request.resource.data.status in ['active', 'suspended']);
 
-      allow delete: if false;
+      // A company can be deleted by the platform operator only once its owner has been removed.
+      allow delete: if isSuperAdmin() && resource.data.ownerUid == '';
 
       // ---- Employee directory
       match /employees/{employeeId} {

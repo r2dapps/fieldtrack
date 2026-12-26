@@ -317,6 +317,43 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
       await denied(getDoc(doc(as(EMP), `tenant_usage/${T1}`)));
     });
 
+    it('can rename, suspend and reactivate a company; suspension locks everyone in it out', async () => {
+      const db = as(SUPER);
+      const ref = doc(db, `tenants/${T1}`);
+      const branding = { appDisplayName: 'Acme', companyName: 'Acme Renamed', logoUrl: null, primaryColor: '#112233', secondaryColor: '#0f172a' };
+      await allowed(updateDoc(ref, { branding, updatedAt: 'now' }));
+      // Not the attendance policy, the code or the owner seat; and nobody else may suspend.
+      await denied(updateDoc(ref, { 'settings.retentionDays': 1, updatedAt: 'now' }));
+      await denied(updateDoc(ref, { companyCode: 'OTHER-01', updatedAt: 'now' }));
+      await denied(updateDoc(ref, { status: 'deleting', updatedAt: 'now' }));
+      await denied(updateDoc(doc(as(OWNER), `tenants/${T1}`), { status: 'suspended', updatedAt: 'now' }));
+
+      await allowed(getDocs(collection(as(OWNER), `tenants/${T1}/employees`)));
+      await allowed(updateDoc(ref, { status: 'suspended', updatedAt: 'now' }));
+      await denied(getDocs(collection(as(OWNER), `tenants/${T1}/employees`)));
+      await denied(getDocs(collection(as(ADMIN), `tenants/${T1}/attendance_sessions`)));
+      await denied(getDoc(doc(as(EMP), `tenants/${T1}/employees/emp1`)));
+      // Members can still read the company document, to be told it is paused.
+      await allowed(getDoc(doc(as(OWNER), `tenants/${T1}`)));
+      await allowed(updateDoc(ref, { status: 'active', updatedAt: 'now' }));
+      await allowed(getDocs(collection(as(OWNER), `tenants/${T1}/employees`)));
+    });
+
+    it('can delete a company only after its owner is removed, freeing its code', async () => {
+      const db = as(SUPER);
+      await allowed(createCompany(db, SUPER));
+      // A company with an owner cannot be deleted, and a code cannot be freed on its own.
+      await denied(deleteDoc(doc(db, `tenants/${T1}`)));
+      await denied(deleteDoc(doc(db, 'company_codes/NEWC-01')));
+      await denied(deleteDoc(doc(as(OWNER), 'tenants/tenantNew')));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'admin_invites/boss@new.test'));
+      batch.delete(doc(db, 'company_codes/NEWC-01'));
+      batch.delete(doc(db, 'tenant_usage/tenantNew'));
+      batch.delete(doc(db, 'tenants/tenantNew'));
+      await allowed(batch.commit());
+    });
+
     it('cannot be self-appointed: platform_admins is not writable from any client', async () => {
       await denied(setDoc(doc(as(OWNER), `platform_admins/${OWNER.email}`), { a: 1 }));
       await denied(setDoc(doc(as(SUPER), 'platform_admins/friend@x.test'), { a: 1 }));

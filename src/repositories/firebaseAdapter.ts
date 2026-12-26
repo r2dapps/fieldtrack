@@ -63,6 +63,7 @@ import type {
   Employee,
   GeoPoint,
   ManagedTenant,
+  ManagedTenantPatch,
   Tenant,
   TenantAdmin,
   TenantBranding,
@@ -243,7 +244,7 @@ function mapTenant(id: string, raw: DocumentData): Tenant {
       secondaryColor: String(raw.branding?.secondaryColor ?? '#0f172a'),
     },
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) },
-    status: raw.status === 'deleting' ? 'deleting' : 'active',
+    status: raw.status === 'deleting' ? 'deleting' : raw.status === 'suspended' ? 'suspended' : 'active',
     createdAt: toIso(raw.createdAt),
     updatedAt: toIso(raw.updatedAt),
   };
@@ -969,6 +970,74 @@ export class FirebasePlatformRepository implements PlatformRepository {
       throw friendlyError(err, 'Failed to create company.');
     });
     return { tenantId: tenantRef.id, companyCode };
+  }
+
+  async updateTenant(tenantId: string, patch: ManagedTenantPatch): Promise<void> {
+    const { db } = requireFirebase();
+    const ref = doc(db, 'tenants', tenantId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) throw new Error('Company not found.');
+    const data = snap.data();
+    const oldName = String(data.branding?.companyName ?? '');
+    const branding = {
+      appDisplayName: String(data.branding?.appDisplayName ?? oldName ?? 'FieldTrack'),
+      companyName: oldName,
+      logoUrl: data.branding?.logoUrl ?? null,
+      primaryColor: String(data.branding?.primaryColor ?? '#2563eb'),
+      secondaryColor: String(data.branding?.secondaryColor ?? '#0f172a'),
+    };
+    const notes: string[] = [];
+    if (patch.companyName !== undefined) {
+      const name = patch.companyName.trim();
+      if (name.length < 2 || name.length > 80) throw new Error('Company name must be 2 to 80 characters.');
+      // The app name follows the company name unless the owner chose a different one.
+      if (branding.appDisplayName === oldName) branding.appDisplayName = name;
+      branding.companyName = name;
+      if (name !== oldName) notes.push(`renamed to "${name}"`);
+    }
+    if (patch.primaryColor !== undefined) {
+      if (validateHexColor(patch.primaryColor)) throw new Error('Pick a valid colour.');
+      branding.primaryColor = patch.primaryColor;
+    }
+    const status = patch.status ?? (data.status === 'suspended' ? 'suspended' : 'active');
+    if (patch.status && patch.status !== data.status) notes.push(patch.status === 'suspended' ? 'suspended' : 'reactivated');
+
+    const batch = writeBatch(db);
+    batch.update(ref, { branding, status, updatedAt: new Date().toISOString() });
+    batch.set(
+      newAuditRef(tenantId),
+      auditData(tenantId, 'COMPANY_UPDATED', 'tenant', tenantId, `Platform ${notes.join(', ') || 'updated the company profile'}`)
+    );
+    await batch.commit().catch((err) => {
+      throw friendlyError(err, 'Could not update the company.');
+    });
+    tenantCache.delete(tenantId);
+  }
+
+  async deleteTenant(tenantId: string): Promise<void> {
+    const { db } = requireFirebase();
+    const ref = doc(db, 'tenants', tenantId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) throw new Error('Company not found.');
+    const data = snap.data();
+    const [people, invites] = await Promise.all([
+      getDocs(query(collection(db, 'users'), where('tenantId', '==', tenantId), where('role', 'in', ['owner', 'admin']), limit(1))),
+      getDocs(query(collection(db, 'admin_invites'), where('tenantId', '==', tenantId), limit(400))),
+    ]).catch((err) => {
+      throw friendlyError(err, 'Could not check the company.');
+    });
+    if (data.ownerUid || !people.empty) {
+      throw new Error('Remove the owner and admins of this company first.');
+    }
+    const batch = writeBatch(db);
+    invites.docs.forEach((d) => batch.delete(d.ref));
+    if (data.companyCode) batch.delete(doc(db, 'company_codes', String(data.companyCode)));
+    batch.delete(doc(db, 'tenant_usage', tenantId));
+    batch.delete(ref);
+    await batch.commit().catch((err) => {
+      throw friendlyError(err, 'Could not delete the company.');
+    });
+    tenantCache.delete(tenantId);
   }
 }
 
