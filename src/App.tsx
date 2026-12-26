@@ -1,5 +1,6 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { getHomeRouteForRole, hasPermission, type Permission } from './domain/rbac';
 import type { UserRole } from './domain/types';
 import { AppProvider, useApp } from './state/AppContext';
 import { AppShell } from './ui/components/AppShell';
@@ -15,15 +16,15 @@ import { LoginPage } from './ui/pages/LoginPage';
 import { SettingsUsagePage } from './ui/pages/SettingsUsagePage';
 import { SuperAdminPage } from './ui/pages/SuperAdminPage';
 
-function isAdminRole(role: UserRole): boolean {
-  return role === 'superadmin' || role === 'owner' || role === 'admin';
-}
-
 function RequireRoles({
   roles,
+  permission,
+  redirectTo = '/login',
   children,
 }: {
   roles: UserRole[];
+  permission?: Permission;
+  redirectTo?: string;
   children: ReactNode;
 }) {
   const { user, loading } = useApp();
@@ -36,10 +37,10 @@ function RequireRoles({
     );
   }
 
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to={redirectTo} replace />;
 
-  if (!roles.includes(user.role)) {
-    return <Navigate to={isAdminRole(user.role) ? '/admin' : '/field'} replace />;
+  if (!roles.includes(user.role) || (permission && !hasPermission(user.role, permission))) {
+    return <Navigate to={getHomeRouteForRole(user.role)} replace />;
   }
 
   return <>{children}</>;
@@ -49,8 +50,7 @@ function HomeRedirect() {
   const { user, loading } = useApp();
   if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
-  if (user.role === 'superadmin') return <Navigate to="/superadmin" replace />;
-  return <Navigate to={isAdminRole(user.role) ? '/admin' : '/field'} replace />;
+  return <Navigate to={getHomeRouteForRole(user.role)} replace />;
 }
 
 export function App() {
@@ -64,12 +64,17 @@ export function App() {
         <HashRouter>
           <Routes>
             <Route path="/" element={<HomeRedirect />} />
-            <Route path="/login" element={<LoginPage />} />
+            <Route path="/login" element={<LoginPage key="employee" portalMode="employee" />} />
+            <Route path="/admin/login" element={<LoginPage key="admin" portalMode="admin" />} />
 
             <Route
               path="/superadmin"
               element={
-                <RequireRoles roles={['superadmin']}>
+                <RequireRoles
+                  roles={['superadmin']}
+                  permission="platform:manage_tenants"
+                  redirectTo="/admin/login"
+                >
                   <SuperAdminPage />
                 </RequireRoles>
               }
@@ -77,7 +82,11 @@ export function App() {
             <Route
               path="/admin"
               element={
-                <RequireRoles roles={['owner', 'admin']}>
+                <RequireRoles
+                  roles={['superadmin', 'owner', 'admin']}
+                  permission="tenant:view_dashboard"
+                  redirectTo="/admin/login"
+                >
                   <AppShell>
                     <AdminDashboardPage />
                   </AppShell>
@@ -87,7 +96,11 @@ export function App() {
             <Route
               path="/admin/calendar"
               element={
-                <RequireRoles roles={['owner', 'admin']}>
+                <RequireRoles
+                  roles={['superadmin', 'owner', 'admin']}
+                  permission="attendance:view_all"
+                  redirectTo="/admin/login"
+                >
                   <AppShell>
                     <AttendanceCalendarPage />
                   </AppShell>
@@ -97,7 +110,11 @@ export function App() {
             <Route
               path="/admin/employees"
               element={
-                <RequireRoles roles={['owner', 'admin']}>
+                <RequireRoles
+                  roles={['superadmin', 'owner', 'admin']}
+                  permission="employees:view"
+                  redirectTo="/admin/login"
+                >
                   <AppShell>
                     <EmployeesPage />
                   </AppShell>
@@ -107,7 +124,11 @@ export function App() {
             <Route
               path="/admin/employees/:id"
               element={
-                <RequireRoles roles={['owner', 'admin']}>
+                <RequireRoles
+                  roles={['superadmin', 'owner', 'admin']}
+                  permission="attendance:view_all"
+                  redirectTo="/admin/login"
+                >
                   <AppShell>
                     <EmployeeHistoryPage />
                   </AppShell>
@@ -117,7 +138,11 @@ export function App() {
             <Route
               path="/admin/logs"
               element={
-                <RequireRoles roles={['owner', 'admin']}>
+                <RequireRoles
+                  roles={['superadmin', 'owner', 'admin']}
+                  permission="attendance:view_all"
+                  redirectTo="/admin/login"
+                >
                   <AppShell>
                     <AttendanceLogsPage />
                   </AppShell>
@@ -127,7 +152,11 @@ export function App() {
             <Route
               path="/admin/settings"
               element={
-                <RequireRoles roles={['owner', 'admin']}>
+                <RequireRoles
+                  roles={['superadmin', 'owner', 'admin']}
+                  permission="tenant:view_dashboard"
+                  redirectTo="/admin/login"
+                >
                   <AppShell>
                     <SettingsUsagePage />
                   </AppShell>
@@ -138,7 +167,7 @@ export function App() {
             <Route
               path="/field"
               element={
-                <RequireRoles roles={['employee']}>
+                <RequireRoles roles={['employee']} permission="attendance:clock_self">
                   <EmployeeFieldPage />
                 </RequireRoles>
               }

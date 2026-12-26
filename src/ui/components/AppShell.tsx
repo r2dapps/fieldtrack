@@ -9,6 +9,7 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
+import { getRoleLabel } from '../../domain/rbac';
 import { useApp } from '../../state/AppContext';
 
 const ADMIN_NAV = [
@@ -28,7 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const handleSignOut = async () => {
     await signOut();
-    navigate('/login');
+    navigate('/admin/login');
   };
 
   return (
@@ -119,7 +120,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <p className="truncate text-xs font-semibold text-slate-900">
                   {user?.displayName ?? 'Admin'}
                 </p>
-                <p className="truncate text-[11px] text-slate-500">{user?.email ?? ''}</p>
+                <p className="truncate text-[11px] text-slate-500">
+                  {user ? getRoleLabel(user.role) : ''}
+                </p>
               </div>
             </div>
             <button

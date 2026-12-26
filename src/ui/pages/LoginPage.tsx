@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Building2,
@@ -12,6 +12,7 @@ import {
   Shield,
   User,
 } from 'lucide-react';
+import { getHomeRouteForRole } from '../../domain/rbac';
 import { useApp } from '../../state/AppContext';
 import {
   ADMIN_DEMO_EMAIL,
@@ -23,7 +24,7 @@ import {
 
 type AuthMode = 'employee' | 'admin' | 'register' | 'verify_otp';
 
-export function LoginPage() {
+export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee' | 'admin' }) {
   const {
     tenant,
     registerCompany,
@@ -35,7 +36,7 @@ export function LoginPage() {
   } = useApp();
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState<AuthMode>('employee');
+  const [mode, setMode] = useState<AuthMode>(portalMode);
   const [companyCode, setCompanyCode] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
@@ -74,7 +75,7 @@ export function LoginPage() {
     setBusy(true);
     try {
       const user = await signInAdmin(email, password);
-      navigate(user.role === 'superadmin' ? '/superadmin' : '/admin', { replace: true });
+      navigate(getHomeRouteForRole(user.role), { replace: true });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -87,14 +88,7 @@ export function LoginPage() {
     setBusy(true);
     try {
       const user = await signInWithGoogle();
-      navigate(
-        user.role === 'superadmin'
-          ? '/superadmin'
-          : user.role === 'employee'
-          ? '/field'
-          : '/admin',
-        { replace: true }
-      );
+      navigate(getHomeRouteForRole(user.role), { replace: true });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
@@ -176,41 +170,20 @@ export function LoginPage() {
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          {/* Segmented Role Switch */}
-          {(mode === 'employee' || mode === 'admin') && (
-            <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('employee');
-                  setFormError(null);
-                }}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-medium transition-colors ${
-                  mode === 'employee'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <User className="h-4 w-4" />
-                Employee
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('admin');
-                  setFormError(null);
-                }}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-medium transition-colors ${
-                  mode === 'admin'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Shield className="h-4 w-4" />
-                Admin
-              </button>
-            </div>
-          )}
+          {/* Portal Header Indicator */}
+          <div className="mb-1 flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+            {portalMode === 'admin' ? (
+              <>
+                <Shield className="h-3.5 w-3.5 text-blue-600" />
+                Admin Portal
+              </>
+            ) : (
+              <>
+                <User className="h-3.5 w-3.5 text-emerald-600" />
+                Employee Portal
+              </>
+            )}
+          </div>
 
           {formError && (
             <div
@@ -501,6 +474,26 @@ export function LoginPage() {
                 Back
               </button>
             </form>
+          )}
+        </div>
+
+        {/* Dedicated Portal Cross-Link */}
+        <div className="mt-4 text-center">
+          {portalMode === 'admin' ? (
+            <Link
+              to="/login"
+              className="text-xs font-medium text-slate-500 hover:text-slate-900 hover:underline"
+            >
+              Employee Portal
+            </Link>
+          ) : (
+            <Link
+              to="/admin/login"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 hover:underline"
+            >
+              <Shield className="h-3.5 w-3.5" />
+              Admin Portal
+            </Link>
           )}
         </div>
 

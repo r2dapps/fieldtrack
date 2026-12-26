@@ -7,6 +7,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatBytes } from '../../domain/geo';
+import { hasPermission } from '../../domain/rbac';
 import { useApp } from '../../state/AppContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
@@ -14,6 +15,7 @@ type SettingsTab = 'branding' | 'policy' | 'usage' | 'data';
 
 export function SettingsUsagePage() {
   const {
+    user,
     tenant,
     usage,
     auditLogs,
@@ -21,6 +23,7 @@ export function SettingsUsagePage() {
     updateSettings,
     resetAttendanceData,
   } = useApp();
+  const canResetData = hasPermission(user?.role, 'tenant:reset_data');
 
   const [tab, setTab] = useState<SettingsTab>('branding');
   const [appDisplayName, setAppDisplayName] = useState(
@@ -299,20 +302,22 @@ export function SettingsUsagePage() {
 
       {tab === 'data' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between rounded-2xl border border-rose-200 bg-white p-4">
-            <div>
-              <p className="text-sm font-semibold text-slate-900">Reset Attendance</p>
-              <p className="text-xs text-slate-500">Tenant-scoped only</p>
+          {canResetData && (
+            <div className="flex items-center justify-between rounded-2xl border border-rose-200 bg-white p-4">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Reset Attendance</p>
+                <p className="text-xs text-slate-500">Owner permission required</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Reset
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setResetOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Reset
-            </button>
-          </div>
+          )}
 
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
             <div className="border-b border-slate-100 px-4 py-3 text-xs font-semibold text-slate-700">
