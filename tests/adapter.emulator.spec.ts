@@ -269,23 +269,21 @@ describe.skipIf(!EMULATOR)('Firebase adapter end-to-end (emulator)', () => {
     await expect(auth.signInEmployee(companyCode, 'FT-101', 'new-password-9')).rejects.toThrow(/Invalid/);
   });
 
-  it('self-service registration creates an isolated second company', async () => {
-    const { user, tenant } = await auth.registerCompany({
+  it('a second company created by the SuperAdmin is isolated from the first', async () => {
+    await googleSignIn('super@platform.test');
+    const zenith = await platform.createTenant({
       companyName: 'Zenith Works',
-      adminName: 'Zed Owner',
-      email: 'zed@zenith.test',
-      password: 'password123',
+      companyCode: 'ZENI-01',
+      adminEmails: ['zed@zenith.test'],
     });
-    expect(user).toMatchObject({ role: 'owner', tenantId: tenant.id });
-    expect(tenant.companyCode).toMatch(/^ZENI-/);
+    const me = await googleSignIn('zed@zenith.test');
+    expect(me).toMatchObject({ role: 'owner', tenantId: zenith.tenantId });
     await expect(tenants.getTenant(tenantId)).rejects.toThrow();
     await expect(employees.listEmployees(tenantId)).rejects.toThrow();
-
-    await auth.signOut();
-    expect((await auth.signInAdmin('zed@zenith.test', 'password123')).role).toBe('owner');
+    // An owner cannot create further companies.
     await expect(
-      auth.registerCompany({ companyName: 'Again', adminName: 'Zed Owner', email: 'zed@zenith.test', password: 'password123' })
-    ).rejects.toThrow(/already exists/);
+      platform.createTenant({ companyName: 'Side Co', companyCode: 'SIDE-01', adminEmails: ['x@side.test'] })
+    ).rejects.toThrow();
   });
 
   it('SuperAdmin sees both companies and can replace an owner', async () => {

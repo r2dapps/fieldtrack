@@ -112,6 +112,7 @@ export function getHomeRouteForRole(role: UserRole): string {
 }
 
 export function getLoginRouteForRole(role: UserRole | null | undefined): string {
+  if (role === 'superadmin') return '/superadmin';
   return role === 'employee' || !role ? '/login' : '/admin/login';
 }
 

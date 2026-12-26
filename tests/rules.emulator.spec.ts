@@ -371,28 +371,25 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
   });
 
   // ------------------------------------------------------------------ sign-up
-  describe('self-service company registration', () => {
-    const register = (db: Firestore, who: { uid: string; email: string }, id: string, code: string, role = 'owner') => {
+  describe('self-service company registration is closed', () => {
+    const register = (db: Firestore, who: { uid: string; email: string }, id: string, code: string) => {
       const batch = writeBatch(db);
       batch.set(doc(db, `tenants/${id}`), tenantDoc(id, code, who.uid));
       batch.set(doc(db, `company_codes/${code}`), { tenantId: id, companyCode: code, createdAt: 'now' });
-      batch.set(doc(db, `users/${who.uid}`), { uid: who.uid, tenantId: id, role, email: who.email, displayName: 'Me', createdAt: serverTimestamp() });
+      batch.set(doc(db, `users/${who.uid}`), { uid: who.uid, tenantId: id, role: 'owner', email: who.email, displayName: 'Me', createdAt: serverTimestamp() });
       return batch.commit();
     };
 
-    it('creates company + code + owner role together', async () => {
-      const me = { uid: 'u-reg', email: 'reg@new.test', verified: false };
-      await allowed(register(as(me), me, 'tenantReg', 'REGS-01'));
-      await allowed(getDoc(doc(as(me), 'tenants/tenantReg')));
-    });
-
-    it('cannot hijack an existing company, reuse a code, or register twice', async () => {
-      const me = { uid: 'u-reg', email: 'reg@new.test', verified: false };
+    it('nobody but the platform operator can create a company', async () => {
+      const me = { uid: 'u-reg', email: 'reg@new.test', verified: true };
       const db = as(me);
-      await denied(setDoc(doc(db, `users/${me.uid}`), { uid: me.uid, tenantId: T1, role: 'owner', email: me.email }));
-      await denied(register(db, me, 'tenantReg', 'ACME-01'));
+      await denied(register(db, me, 'tenantReg', 'REGS-01'));
       await denied(register(as(OWNER), OWNER, 'tenantSecond', 'SECD-01'));
+      await denied(register(as(ADMIN), ADMIN, 'tenantThird', 'THRD-01'));
       await denied(setDoc(doc(db, 'tenants/tenantLoose'), tenantDoc('tenantLoose', 'LOOS-01', me.uid)));
+      await denied(setDoc(doc(db, 'tenants/tenantLoose'), tenantDoc('tenantLoose', 'LOOS-01', '')));
+      await denied(setDoc(doc(db, 'company_codes/LOOS-01'), { tenantId: T1, companyCode: 'LOOS-01', createdAt: 'now' }));
+      await denied(setDoc(doc(db, `users/${me.uid}`), { uid: me.uid, tenantId: T1, role: 'owner', email: me.email }));
     });
   });
 

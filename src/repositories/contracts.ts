@@ -13,7 +13,6 @@ import type {
   DailySummary,
   Employee,
   ManagedTenant,
-  RegisterCompanyInput,
   Tenant,
   TenantAdmin,
   TenantBranding,
@@ -24,7 +23,6 @@ import type {
 
 export interface AuthRepository {
   getCurrentUser(): Promise<AuthUser | null>;
-  registerCompany(input: RegisterCompanyInput): Promise<{ user: AuthUser; tenant: Tenant }>;
   signInAdmin(email: string, password: string): Promise<AuthUser>;
   signInWithGoogle(): Promise<AuthUser>;
   signInEmployee(companyCode: string, identifier: string, password: string): Promise<AuthUser>;

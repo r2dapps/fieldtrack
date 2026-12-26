@@ -58,6 +58,9 @@ The web app itself is published by `.github/workflows/deploy.yml` (GitHub Pages)
 | Create / edit / deactivate employees, reset passwords, correct attendance | | ✅ | ✅ | |
 | Check in / check out, own history | | | | ✅ |
 
+Each portal admits only its own kind of account: a SuperAdmin account is turned away at the
+Admin Portal, and company accounts are turned away at `/#/superadmin`.
+
 SuperAdmin is a platform role only: it can list companies and manage who owns/administers
 them, but it **cannot read** a company's employees, attendance or photos.
 
@@ -65,15 +68,16 @@ them, but it **cannot read** a company's employees, attendance or photos.
 
 | Who | URL (hash routes) | Signs in with |
 |---|---|---|
-| SuperAdmin | `/#/admin/login` → lands on `/#/superadmin` | Google |
-| Owner / Admin | `/#/admin/login` → lands on `/#/admin` | Google (invited) or email + password (self-registered owner) |
+| SuperAdmin | `/#/superadmin` (typed by hand; no link anywhere in the app) | Google |
+| Owner / Admin | `/#/admin/login` → lands on `/#/admin` | The invited Google account |
 | Employee | `/#/login` → lands on `/#/field` | Company Code + Employee ID or mobile + password |
 
 ### How a person gets a role
 
 - **SuperAdmin:** a `platform_admins/{email}` document created in the Firebase Console (step 2.4).
-- **Owner (self-service):** the "Register company" form on the Admin Portal.
-- **Owner / Admin (invited):** a SuperAdmin (owner or admin) or the company owner (admins only)
+- **Companies** are created only by a SuperAdmin from the platform console. There is no
+  self-service sign-up; the rules reject company creation by anyone else.
+- **Owner / Admin:** a SuperAdmin (owner or admin) or the company owner (admins only)
   invites a Google email. The invite is stored in `admin_invites/{email}` and is accepted
   automatically the first time that verified Google account signs in.
 - **Employee:** created by an owner/admin in **Employees**. No email is needed; the app creates

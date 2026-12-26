@@ -12,7 +12,6 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
-  updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -61,7 +60,6 @@ import type {
   Employee,
   GeoPoint,
   ManagedTenant,
-  RegisterCompanyInput,
   Tenant,
   TenantAdmin,
   TenantBranding,
@@ -74,7 +72,6 @@ import {
   normalizeEmail,
   normalizeEmployeeCode,
   normalizePhone,
-  validateCompanyRegistration,
   validateEmployeeInput,
   validateHexColor,
   validatePassword,
@@ -424,77 +421,6 @@ export class FirebaseAuthRepository implements AuthRepository {
     } catch (err) {
       currentProfile = null;
       await firebaseSignOut(auth).catch(() => undefined);
-      throw err;
-    }
-  }
-
-  /** Self-service sign-up: creates the login, the company, its code and the owner role together. */
-  async registerCompany(input: RegisterCompanyInput): Promise<{ user: AuthUser; tenant: Tenant }> {
-    const { auth, db } = requireFirebase();
-    const validation = validateCompanyRegistration(input);
-    if (!validation.valid) {
-      throw new Error(Object.values(validation.errors)[0] ?? 'Invalid registration.');
-    }
-    const email = normalizeEmail(input.email);
-    const companyName = input.companyName.trim();
-    const adminName = input.adminName.trim();
-
-    const cred = await createUserWithEmailAndPassword(auth, email, input.password).catch((err) => {
-      throw friendlyError(err, 'Registration failed.');
-    });
-    try {
-      await updateProfile(cred.user, { displayName: adminName });
-      const tenantRef = doc(collection(db, 'tenants'));
-      const now = new Date().toISOString();
-      let committed = false;
-
-      // A company code that is already taken makes the whole batch fail; try a fresh one.
-      for (let attempt = 0; attempt < 4 && !committed; attempt += 1) {
-        const companyCode = makeCompanyCode(companyName);
-        const batch = writeBatch(db);
-        batch.set(tenantRef, {
-          id: tenantRef.id,
-          companyCode,
-          ownerUid: cred.user.uid,
-          branding: {
-            appDisplayName: companyName,
-            companyName,
-            logoUrl: null,
-            primaryColor: '#2563eb',
-            secondaryColor: '#0f172a',
-          },
-          settings: { ...DEFAULT_SETTINGS, timezone: input.timezone || DEFAULT_TIMEZONE },
-          status: 'active',
-          createdAt: now,
-          updatedAt: now,
-        });
-        batch.set(doc(db, 'company_codes', companyCode), {
-          tenantId: tenantRef.id,
-          companyCode,
-          createdAt: now,
-        });
-        batch.set(doc(db, 'users', cred.user.uid), {
-          uid: cred.user.uid,
-          tenantId: tenantRef.id,
-          role: 'owner',
-          email,
-          displayName: adminName,
-          createdAt: serverTimestamp(),
-        });
-        committed = await batch.commit().then(
-          () => true,
-          () => false
-        );
-      }
-      if (!committed) throw new Error('Company registration failed. Please try again.');
-
-      const user = await this.finishSignIn(cred.user, 'admin');
-      const tenant = await new FirebaseTenantRepository().getTenant(user.tenantId);
-      if (!tenant) throw new Error('Company was created but could not be loaded.');
-      return { user, tenant };
-    } catch (err) {
-      // Do not leave behind a login that belongs to no company.
-      await cred.user.delete().catch(() => undefined);
       throw err;
     }
   }

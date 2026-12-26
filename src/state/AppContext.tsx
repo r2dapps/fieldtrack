@@ -21,7 +21,6 @@ import type {
   DailySummary,
   DashboardMetrics,
   Employee,
-  RegisterCompanyInput,
   Tenant,
   TenantAdmin,
   TenantBranding,
@@ -49,7 +48,6 @@ interface AppContextValue {
   /** True when the signed-in user's role grants this permission (UI gating only). */
   can: (permission: Permission) => boolean;
   refreshAll: (explicitUser?: AuthUser | null) => Promise<void>;
-  registerCompany: (input: RegisterCompanyInput) => Promise<AuthUser>;
   signInAdmin: (email: string, password: string) => Promise<AuthUser>;
   signInWithGoogle: () => Promise<AuthUser>;
   signInEmployee: (
@@ -191,15 +189,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
     document.title = `${tenant.branding.appDisplayName} — Attendance`;
   }, [tenant]);
-
-  const registerCompany = useCallback(
-    async (input: RegisterCompanyInput) => {
-      const { user: createdUser } = await authRepository.registerCompany(input);
-      await refreshAll(createdUser);
-      return createdUser;
-    },
-    [refreshAll]
-  );
 
   const signInAdmin = useCallback(
     async (email: string, password: string) => {
@@ -408,7 +397,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       error,
       can,
       refreshAll,
-      registerCompany,
       signInAdmin,
       signInWithGoogle,
       signInEmployee,
@@ -442,7 +430,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       error,
       can,
       refreshAll,
-      registerCompany,
       signInAdmin,
       signInWithGoogle,
       signInEmployee,

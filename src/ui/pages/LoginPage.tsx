@@ -13,6 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import { getHomeRouteForRole } from '../../domain/rbac';
+import type { UserRole } from '../../domain/types';
 import { useApp } from '../../state/AppContext';
 import {
   ADMIN_DEMO_EMAIL,
@@ -22,17 +23,18 @@ import {
   EMPLOYEE_DEMO_PASSWORD,
 } from '../../repositories/seedData';
 
-type AuthMode = 'employee' | 'admin' | 'register' | 'verify_otp';
+type PortalMode = 'employee' | 'admin' | 'superadmin';
+type AuthMode = PortalMode | 'verify_otp';
 
-export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee' | 'admin' }) {
+export function LoginPage({ portalMode = 'employee' }: { portalMode?: PortalMode }) {
   const {
     user,
     loading,
     tenant,
-    registerCompany,
     signInAdmin,
     signInWithGoogle,
     signInEmployee,
+    signOut,
     requestPhoneOtp,
     verifyPhoneOtp,
   } = useApp();
@@ -44,8 +46,6 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [companyName, setCompanyName] = useState('');
-  const [adminName, setAdminName] = useState('');
   const [otpPhone, setOtpPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [verificationId, setVerificationId] = useState<string | null>(null);
@@ -71,13 +71,30 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
     }
   };
 
+  /**
+   * Each portal only admits its own kind of account. The platform console is reached
+   * only from /superadmin, and the company portal never forwards anyone to it.
+   */
+  const enterPortal = async (role: UserRole) => {
+    const platformAccount = role === 'superadmin';
+    if (platformAccount !== (portalMode === 'superadmin')) {
+      await signOut();
+      throw new Error(
+        portalMode === 'superadmin'
+          ? 'This account is not authorised for this portal.'
+          : 'This account has no company access. Ask your company owner to invite this email.'
+      );
+    }
+    navigate(getHomeRouteForRole(role), { replace: true });
+  };
+
   const handleAdminLogin = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
     setBusy(true);
     try {
       const user = await signInAdmin(email, password);
-      navigate(getHomeRouteForRole(user.role), { replace: true });
+      await enterPortal(user.role);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -90,23 +107,9 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
     setBusy(true);
     try {
       const user = await signInWithGoogle();
-      navigate(getHomeRouteForRole(user.role), { replace: true });
+      await enterPortal(user.role);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Google sign-in failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRegisterCompany = async (e: FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setBusy(true);
-    try {
-      await registerCompany({ companyName, adminName, email, password });
-      navigate('/admin', { replace: true });
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {
       setBusy(false);
     }
@@ -181,7 +184,12 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           {/* Portal Header Indicator */}
           <div className="mb-1 flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-            {portalMode === 'admin' ? (
+            {portalMode === 'superadmin' ? (
+              <>
+                <Shield className="h-3.5 w-3.5 text-slate-700" />
+                Platform Console
+              </>
+            ) : portalMode === 'admin' ? (
               <>
                 <Shield className="h-3.5 w-3.5 text-blue-600" />
                 Admin Portal
@@ -320,100 +328,35 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
                 {busy ? 'Signing in...' : 'Sign In'}
                 <ArrowRight className="h-4 w-4" />
               </button>
+              {!isPreview && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleGoogleLogin()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    Continue with Google
+                  </button>
+                  <p className="text-center text-[11px] text-slate-400">
+                    Owners and admins sign in with the Google account that was invited.
+                  </p>
+                </>
+              )}
+            </form>
+          )}
+
+          {mode === 'superadmin' && (
+            <div className="mt-4 space-y-3">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleGoogleLogin()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
               >
-                {isPreview ? 'SuperAdmin Demo (Google stand-in)' : 'Continue with Google'}
+                {busy ? 'Signing in...' : isPreview ? 'Continue (preview demo)' : 'Continue with Google'}
               </button>
-              <p className="text-center text-[11px] text-slate-400">
-                Invited owners and admins sign in with the invited Google account.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setFormError(null);
-                  setNotice(null);
-                }}
-                className="flex w-full items-center justify-center gap-1.5 py-1 text-xs font-medium text-blue-600 hover:underline"
-              >
-                <Building2 className="h-3.5 w-3.5" />
-                Create Company Account
-              </button>
-            </form>
-          )}
-
-          {mode === 'register' && (
-            <form onSubmit={handleRegisterCompany} className="space-y-3">
-              <h2 className="text-center text-sm font-semibold text-slate-900">
-                Create Company
-              </h2>
-              <input
-                type="text"
-                required
-                aria-label="Company name"
-                value={companyName}
-                onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="Company Name"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-              <input
-                type="text"
-                required
-                aria-label="Admin name"
-                value={adminName}
-                onChange={(e) => setAdminName(e.target.value)}
-                placeholder="Admin Name"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-              <input
-                type="email"
-                required
-                aria-label="Admin email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  aria-label="Password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password (8+ chars)"
-                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-10 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full rounded-xl py-3 text-sm font-semibold text-white disabled:opacity-60"
-                style={{ backgroundColor: brandColor }}
-              >
-                {busy ? 'Creating...' : 'Create'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('admin')}
-                className="w-full py-1 text-xs font-medium text-slate-500 hover:text-slate-800"
-              >
-                Back to Sign In
-              </button>
-            </form>
+            </div>
           )}
 
           {mode === 'verify_otp' && (
@@ -483,7 +426,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
 
         {/* Dedicated Portal Cross-Link */}
         <div className="mt-4 text-center">
-          {portalMode === 'admin' ? (
+          {portalMode === 'superadmin' ? null : portalMode === 'admin' ? (
             <Link
               to="/login"
               className="text-xs font-medium text-slate-500 hover:text-slate-900 hover:underline"
@@ -502,7 +445,7 @@ export function LoginPage({ portalMode = 'employee' }: { portalMode?: 'employee'
         </div>
 
         {/* Preview Quick Fill Chips (hidden when Firebase mode is active) */}
-        {isPreview && (
+        {isPreview && portalMode !== 'superadmin' && (
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             <button
               type="button"

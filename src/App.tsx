@@ -56,6 +56,20 @@ function RequirePermission({
   );
 }
 
+/**
+ * The platform console has no link anywhere in the app: it is reached only by typing
+ * /superadmin. Signed out, that address shows its own sign-in screen.
+ */
+function SuperAdminPortal() {
+  const { user, loading } = useApp();
+  if (!loading && !user) return <LoginPage key="superadmin" portalMode="superadmin" />;
+  return (
+    <RequirePermission permission="platform:manage_tenants">
+      <SuperAdminPage />
+    </RequirePermission>
+  );
+}
+
 function HomeRedirect() {
   const { user, loading } = useApp();
   if (loading) return null;
@@ -79,11 +93,7 @@ export function App() {
 
             <Route
               path="/superadmin"
-              element={
-                <RequirePermission permission="platform:manage_tenants">
-                  <SuperAdminPage />
-                </RequirePermission>
-              }
+              element={<SuperAdminPortal />}
             />
             <Route
               path="/admin"

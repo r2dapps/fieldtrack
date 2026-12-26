@@ -120,7 +120,7 @@ export function SuperAdminPage() {
               type="button"
               onClick={async () => {
                 await signOut();
-                navigate('/admin/login');
+                navigate('/superadmin');
               }}
               aria-label="Sign out"
               className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"

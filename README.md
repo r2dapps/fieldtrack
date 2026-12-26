@@ -7,7 +7,7 @@ Mobile-first, multi-tenant GPS & selfie employee attendance SaaS built with Reac
 ## Core Features
 
 - **Runs on the Firebase Spark (free) plan:** Firebase Authentication + Cloud Firestore only. No Cloud Functions, no Storage bucket, no billing account.
-- **Multi-Tenant & White-Label:** Company self-service registration, tenant-scoped isolation, custom app display name, company name, brand colors, and timezone (`Asia/Kolkata` default).
+- **Multi-Tenant & White-Label:** Companies created by the platform operator, tenant-scoped isolation, custom app display name, company name, brand colors, and timezone (`Asia/Kolkata` default).
 - **Role-Based Access Control:** SuperAdmin (platform), Owner, Admin and Employee, enforced by `firestore.rules`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#4-roles--access-control-rbac).
 - **Employee Auth:** Company Code + **Employee ID** or **mobile number** + password, resolving to the same account. Owners/admins sign in with Google.
 - **Geo-Tagged Front Camera:** Mandatory fresh front-facing selfie at both Check-In and Check-Out (no gallery upload), compressed and stored with the GPS fix.
@@ -21,7 +21,7 @@ Mobile-first, multi-tenant GPS & selfie employee attendance SaaS built with Reac
 | Role | Login | Password |
 |------|-------|----------|
 | Owner | `admin@fieldtrack.app` | `password123` |
-| SuperAdmin | Admin Portal → "SuperAdmin Demo" button | — |
+| SuperAdmin | open `/#/superadmin` → "Continue (preview demo)" | — |
 | Invited admin (added in Settings → Admins) | the invited email | `password123` |
 | Employee (ID) | `FT-101` | `password123` |
 | Employee (Mobile) | `+919811223344` | `password123` |

@@ -144,12 +144,10 @@ service cloud.firestore {
     match /company_codes/{code} {
       allow get: if true;
       allow list: if isSuperAdmin();
-      allow create: if isSignedIn()
+      allow create: if isSuperAdmin()
         && request.resource.data.keys().hasOnly(['tenantId', 'companyCode', 'createdAt'])
         && request.resource.data.companyCode == code
-        && getAfter(tenantPath(request.resource.data.tenantId)).data.companyCode == code
-        && (isSuperAdmin()
-            || getAfter(tenantPath(request.resource.data.tenantId)).data.ownerUid == request.auth.uid);
+        && getAfter(tenantPath(request.resource.data.tenantId)).data.companyCode == code;
       allow update, delete: if false;
     }
 
@@ -211,12 +209,7 @@ service cloud.firestore {
             && !existsAfter(invitePath(request.auth.token.email))
             && (request.resource.data.role == 'admin'
                 || getAfter(tenantPath(request.resource.data.tenantId)).data.ownerUid == uid))
-          // (b) Self-service sign-up: owner of a company created in this very batch.
-          || (request.auth.uid == uid
-            && request.resource.data.role == 'owner'
-            && !exists(tenantPath(request.resource.data.tenantId))
-            && getAfter(tenantPath(request.resource.data.tenantId)).data.ownerUid == uid)
-          // (c) An owner/admin provisioning an employee login in their own company. The
+          // (b) An owner/admin provisioning an employee login in their own company. The
           //     profile must point at an employee record that points back at this account.
           || (request.auth.uid != uid
             && request.resource.data.role == 'employee'
@@ -240,17 +233,11 @@ service cloud.firestore {
       allow get: if isSuperAdmin() || inTenant(tenantId);
       allow list: if isSuperAdmin();
 
-      allow create: if isSignedIn()
+      // Only the platform operator creates companies. A company starts without an owner,
+      // who is then invited. There is no self-service sign-up.
+      allow create: if isSuperAdmin()
         && isValidNewTenant(tenantId, request.resource.data)
-        && (
-          // Platform-created company: starts without an owner, who is then invited.
-          (isSuperAdmin() && request.resource.data.ownerUid == '')
-          // Self-service sign-up: the creator becomes the owner in the same batch.
-          || (request.resource.data.ownerUid == request.auth.uid
-              && !hasProfile()
-              && getAfter(profilePath(request.auth.uid)).data.tenantId == tenantId
-              && getAfter(profilePath(request.auth.uid)).data.role == 'owner')
-        );
+        && request.resource.data.ownerUid == '';
 
       allow update: if
         // The owner edits branding and attendance policy — and nothing else on this document.
