@@ -229,6 +229,9 @@ THINGS YOU MAY NOTICE
   - The app only works upright (portrait). It does not turn sideways.
   - The screen stays on while the app is open.
   - The app needs internet. Without internet it cannot save attendance.
+  - Photos take space. If Home ever shows a red or yellow box "Storage is
+    filling up", download your records (Logs and Salary, "Export CSV"),
+    then the owner opens Settings > Data > "Delete old attendance".
   - If an employee uses a "fake GPS" app, FieldTrack refuses the check-in.
   - If the map or the address is missing on a photo, the internet was slow
     at that moment. The Lat and Long numbers and the time are always there.

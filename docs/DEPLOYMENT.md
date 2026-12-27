@@ -192,9 +192,48 @@ Assumes 26 working days/month, one check-in and one check-out per employee per d
 | 25 | 1,300 | ~325 MB | ~3 |
 | 50 | 2,600 | ~650 MB | ~1.5 |
 
-When storage fills up, writes fail until data is removed (**Settings → Reset attendance data**
-or deleting old `attendance_photos` documents in the Console). Daily read/write quotas are
-not a concern at these sizes.
+When storage fills up, writes fail (check-ins stop saving) until data is removed. Daily
+read/write quotas are not a concern at these sizes.
+
+### When storage runs low
+
+Nothing can back up or delete data automatically on Spark: that needs scheduled server code
+(Cloud Functions), which is a Blaze feature. The app therefore warns people and gives the
+owner the tools:
+
+- **Warning.** The admin Home page shows an amber banner when the company's estimated data
+  reaches 70% of 1 GiB and a red one at 90% (`src/domain/usage.ts`). The estimate is refreshed
+  when an owner or admin opens Home (at most every 6 hours). It counts that company only, while
+  the 1 GiB is shared by every company in the project, so with several companies watch the
+  total in the SuperAdmin console as well.
+- **Back up.** Logs → "Export CSV" and Salary → "Export CSV" download the records. Photos are
+  not part of the CSV files; save the ones that matter from the attendance record first.
+- **Delete old attendance.** Owner only: Settings → Data → "Delete old attendance" removes
+  records and photos from before the chosen month (keep 1, 3, 6 or 12 months). Employees,
+  salary rates and newer attendance stay. "Reset Attendance" below it deletes everything.
+- **More space.** The limits cannot be raised on Spark. Switching the Firebase project to
+  Blaze (pay as you go) keeps the same free allowance and bills only what goes over it. Nothing
+  in the app has to change for that.
+
+### Known gap: wrong-location check-ins (not built yet)
+
+The app cannot tell that an employee checked in at the *wrong place*, because no office or
+site location is stored per company or per employee. Today:
+
+- Every check-in records the verified GPS position, the address and a photo, and the admin
+  sees them on Home and in Logs.
+- A late first check-in must carry a typed reason, and any check-in or check-out can carry an
+  optional note ("Different place today? Add a note"). That covers the honest case of someone
+  working elsewhere.
+
+Catching the dishonest case needs a **work location with an allowed distance** per employee
+(or per company): latitude, longitude and a radius set by the admin; the app then measures
+the distance at check-in (`calculateDistanceMeters` in `src/domain/geo.ts` already exists),
+marks the record "Outside work location", requires a reason, and shows it to the admin.
+Field staff who move between sites would need several allowed locations or the check turned
+off. The rules cannot verify the distance on Spark-friendly terms without storing the
+location on the employee document and comparing in `firestore.rules`; decide that when
+building it.
 
 ## 6. Android app (Capacitor)
 
@@ -220,6 +259,23 @@ That stops fake-GPS apps on normal phones. It does not stop a skilled person wit
 phone that hides the mock flag, or someone who writes their own program against Firestore
 with a valid employee password. Closing that gap needs Play Integrity verified by a server
 (Firebase App Check helps; full verification needs the paid plan).
+
+### Getting a new version onto phones
+
+Android does not let an app outside the Play Store update itself silently. The options:
+
+1. **Send the new APK** (today). People install it over the old one; their login stays.
+   It only installs over the old one if it is signed with the same key, so always build on
+   the same machine/keystore.
+2. **Update notice in the app.** Publish each APK as a GitHub Release; the app compares its
+   version with a small `version.json` on the website at start and shows "Update available —
+   Download". The person still taps Install. Not built yet.
+3. **Load the website inside the app.** Set `server.url` in `capacitor.config.ts` to the live
+   site: the APK becomes a shell that always shows the newest pushed version, with the native
+   GPS plugin still working. A new APK is then needed only when native code changes
+   (`SecureLocationPlugin.java`, permissions, icon). The app already needs internet, so
+   nothing is lost offline. Not switched on yet.
+4. **Play Store** (one-time USD 25 developer account) gives real automatic updates.
 
 ### Photo, camera and device behaviour
 

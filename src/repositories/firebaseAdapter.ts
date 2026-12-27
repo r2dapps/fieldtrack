@@ -82,6 +82,7 @@ import {
   validateHexColor,
   validatePassword,
 } from '../domain/validation';
+import { estimateCompanyBytes } from '../domain/usage';
 import type {
   AttendanceRepository,
   AuthRepository,
@@ -673,9 +674,14 @@ export class FirebaseTenantRepository implements TenantRepository {
     };
   }
 
-  async reportUsage(tenantId: string): Promise<void> {
+  async reportUsage(tenantId: string): Promise<number> {
     const { db } = requireFirebase();
     const usage = await this.getUsage(tenantId);
+    const bytes = estimateCompanyBytes({
+      photoBytes: usage.estimatedStorageBytes,
+      attendanceRecordCount: usage.attendanceRecordCount,
+      employeeCount: usage.employeeCount,
+    });
     await setDoc(doc(db, 'tenant_usage', tenantId), {
       tenantId,
       employeeCount: usage.employeeCount,
@@ -684,6 +690,7 @@ export class FirebaseTenantRepository implements TenantRepository {
       photoBytes: usage.estimatedStorageBytes,
       updatedAt: serverTimestamp(),
     });
+    return bytes;
   }
 
   async listAuditLogs(tenantId: string, maxRows = 25): Promise<AuditLogEntry[]> {
@@ -698,21 +705,30 @@ export class FirebaseTenantRepository implements TenantRepository {
     }));
   }
 
-  /** Owner-only (enforced by the rules): removes every attendance record and selfie. */
-  async resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }> {
+  /**
+   * Owner-only (enforced by the rules): removes attendance records and their selfies. With
+   * `beforeDate` only days before that date go, which frees space without losing recent work.
+   */
+  async resetAttendanceData(tenantId: string, beforeDate?: string): Promise<{ deletedRecords: number }> {
+    if (beforeDate && !/^\d{4}-\d{2}-\d{2}$/.test(beforeDate)) throw new Error('Choose a valid date.');
     forgetAttendance(tenantId);
     forgetEmployees(tenantId);
     const { db } = requireFirebase();
     let deletedRecords = 0;
+    const deletedIds = new Set<string>();
 
     // Photo documents are large, so they are never downloaded here: their ids follow from
     // the session id, which is enough to delete them.
     const photos = collection(db, 'tenants', tenantId, 'attendance_photos');
     for (;;) {
-      const snap = await getDocs(query(collection(db, 'tenants', tenantId, 'attendance_sessions'), limit(150)));
+      const sessions = collection(db, 'tenants', tenantId, 'attendance_sessions');
+      const snap = await getDocs(
+        beforeDate ? query(sessions, where('workDate', '<', beforeDate), limit(150)) : query(sessions, limit(150))
+      );
       if (snap.empty) break;
       const batch = writeBatch(db);
       snap.docs.forEach((d) => {
+        deletedIds.add(d.id);
         batch.delete(d.ref);
         batch.delete(doc(photos, `${d.id}_in`));
         batch.delete(doc(photos, `${d.id}_out`));
@@ -728,16 +744,18 @@ export class FirebaseTenantRepository implements TenantRepository {
     const stuck = await getDocs(
       query(collection(db, 'tenants', tenantId, 'employees'), where('activeSessionId', '>', ''))
     );
-    for (let i = 0; i < stuck.docs.length; i += 200) {
+    // Only people whose open session was just deleted: the others are really still working.
+    const freed = stuck.docs.filter((d) => deletedIds.has(String(d.data().activeSessionId)));
+    for (let i = 0; i < freed.length; i += 200) {
       const batch = writeBatch(db);
-      stuck.docs.slice(i, i + 200).forEach((d) => batch.update(d.ref, { activeSessionId: null }));
+      freed.slice(i, i + 200).forEach((d) => batch.update(d.ref, { activeSessionId: null }));
       await batch.commit();
     }
 
     const batch = writeBatch(db);
     batch.set(
       newAuditRef(tenantId),
-      auditData(tenantId, 'TENANT_ATTENDANCE_RESET', 'tenant', tenantId, `Cleared ${deletedRecords} attendance records and their photos`)
+      auditData(tenantId, 'TENANT_ATTENDANCE_RESET', 'tenant', tenantId, `Cleared ${deletedRecords} attendance records and their photos${beforeDate ? ` from before ${beforeDate}` : ''}`)
     );
     await batch.commit();
     return { deletedRecords };

@@ -261,7 +261,12 @@ describe.skipIf(!EMULATOR)('Firebase adapter end-to-end (emulator)', () => {
     expect(await googleSignIn('ops@acme.test')).toBeNull();
 
     await googleSignIn('boss@acme.test');
-    expect(await tenants.resetAttendanceData(tenantId)).toEqual({ deletedRecords: 2 });
+    // Deleting only old attendance leaves newer days alone.
+    expect(await tenants.resetAttendanceData(tenantId, '2000-01-01')).toEqual({ deletedRecords: 0 });
+    expect(await attendance.listLogs(tenantId)).toHaveLength(2);
+    expect(await tenants.resetAttendanceData(tenantId, '2999-01-01')).toEqual({ deletedRecords: 2 });
+    expect(await attendance.listLogs(tenantId)).toHaveLength(0);
+    expect(await tenants.resetAttendanceData(tenantId)).toEqual({ deletedRecords: 0 });
     expect(await attendance.listLogs(tenantId)).toHaveLength(0);
     await employees.deleteEmployee(tenantId, employeeId);
     expect(await employees.listEmployees(tenantId)).toHaveLength(0);

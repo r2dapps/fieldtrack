@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, Clock, MapPin, UserCheck, UserMinus, UserPlus, Users } from 'lucide-react';
-import { DEFAULT_TIMEZONE, formatDate, formatDuration, formatTime, toTimezoneDateKey } from '../../domain/geo';
+import { AlertTriangle, ChevronRight, Clock, MapPin, UserCheck, UserMinus, UserPlus, Users } from 'lucide-react';
+import { DEFAULT_TIMEZONE, formatBytes, formatDate, formatDuration, formatTime, toTimezoneDateKey } from '../../domain/geo';
 import type { AttendanceLog } from '../../domain/types';
+import { FREE_STORAGE_BYTES, storageLevel } from '../../domain/usage';
 import { tenantRepository } from '../../repositories';
 import { useApp } from '../../state/AppContext';
 import { AttendanceDetail } from '../components/AttendanceDetail';
@@ -19,13 +20,23 @@ export function AdminDashboardPage() {
   // A few times a day, publish this company's totals (counts only) for the platform operator,
   // who watches the free-plan limits but cannot read the company's data.
   const tenantId = tenant?.id;
+  const [storedBytes, setStoredBytes] = useState(0);
   useEffect(() => {
     if (!tenantId) return;
     const key = `fieldtrack.usageReported.${tenantId}`;
+    const bytesKey = `fieldtrack.usageBytes.${tenantId}`;
+    setStoredBytes(Number(localStorage.getItem(bytesKey) ?? 0));
     if (Date.now() - Number(localStorage.getItem(key) ?? 0) < 6 * 3600_000) return;
     localStorage.setItem(key, String(Date.now()));
-    tenantRepository.reportUsage(tenantId).catch(() => localStorage.removeItem(key));
+    tenantRepository
+      .reportUsage(tenantId)
+      .then((bytes) => {
+        localStorage.setItem(bytesKey, String(bytes));
+        setStoredBytes(bytes);
+      })
+      .catch(() => localStorage.removeItem(key));
   }, [tenantId]);
+  const storage = storageLevel(storedBytes);
 
   const today = toTimezoneDateKey(new Date(), timeZone);
   const recentLogs = logs.slice(0, 8);
@@ -49,6 +60,40 @@ export function AdminDashboardPage() {
 
   return (
     <div className="space-y-5">
+      {storage !== 'ok' && (
+        <div
+          role="alert"
+          className={`flex items-start gap-3 rounded-2xl border p-4 ${
+            storage === 'critical' ? 'border-rose-300 bg-rose-50' : 'border-amber-300 bg-amber-50'
+          }`}
+        >
+          <AlertTriangle
+            className={`mt-0.5 h-5 w-5 shrink-0 ${storage === 'critical' ? 'text-rose-600' : 'text-amber-600'}`}
+            aria-hidden="true"
+          />
+          <div className="min-w-0 text-sm text-slate-800">
+            <p className="font-semibold text-slate-900">
+              {storage === 'critical' ? 'Storage is almost full' : 'Storage is filling up'}: about{' '}
+              {formatBytes(storedBytes)} of {formatBytes(FREE_STORAGE_BYTES)} used
+            </p>
+            <p className="mt-1">
+              When it is full, new check-ins cannot be saved. First download your records (
+              <Link to="/admin/logs" className="font-medium text-blue-700 underline">
+                Logs
+              </Link>{' '}
+              and{' '}
+              <Link to="/admin/salary" className="font-medium text-blue-700 underline">
+                Salary
+              </Link>
+              , "Export CSV"). Then the owner deletes old attendance in{' '}
+              <Link to="/admin/settings" className="font-medium text-blue-700 underline">
+                Settings
+              </Link>
+              , "Data". Photos are not in the CSV files: save the ones you need before deleting.
+            </p>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-slate-500">{tenant?.branding.companyName}</p>

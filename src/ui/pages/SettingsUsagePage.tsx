@@ -82,6 +82,9 @@ export function SettingsUsagePage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  /** Months of attendance to keep when deleting old records; null while no dialog is open. */
+  const [keepMonths, setKeepMonths] = useState('6');
+  const [pruneOpen, setPruneOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const handleSaveBranding = async (e: FormEvent) => {
@@ -136,6 +139,37 @@ export function SettingsUsagePage() {
       setError(err instanceof Error ? err.message : 'Reset failed');
     } finally {
       setResetOpen(false);
+      setBusy(false);
+    }
+  };
+
+  /** First day that is kept: the 1st of the month, `keepMonths` months back. */
+  const pruneBefore = (() => {
+    const now = new Date();
+    const first = new Date(now.getFullYear(), now.getMonth() - Number(keepMonths), 1);
+    return `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}-01`;
+  })();
+  const pruneBeforeLabel = new Date(`${pruneBefore}T00:00:00`).toLocaleDateString([], {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const handleConfirmPrune = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await resetAttendanceData(pruneBefore);
+      setFeedback(
+        res.deletedRecords
+          ? `Deleted ${res.deletedRecords} attendance records from before ${pruneBeforeLabel}`
+          : `Nothing to delete: there is no attendance from before ${pruneBeforeLabel}`
+      );
+      void loadUsageAndAudit();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed');
+    } finally {
+      setPruneOpen(false);
       setBusy(false);
     }
   };
@@ -457,10 +491,43 @@ export function SettingsUsagePage() {
       {tab === 'data' && (
         <div className="space-y-4">
           {canResetData && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <p className="text-sm font-semibold text-slate-900">Delete old attendance</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Frees storage. Deletes records and photos from before {pruneBeforeLabel}. Download them first in
+                Logs and Salary ("Export CSV"): this cannot be undone.
+              </p>
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                <label htmlFor="prune-keep" className="sr-only">
+                  How much to keep
+                </label>
+                <select
+                  id="prune-keep"
+                  value={keepMonths}
+                  onChange={(e) => setKeepMonths(e.target.value)}
+                  className="h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-sm sm:flex-1"
+                >
+                  <option value="1">Keep this month and last month</option>
+                  <option value="3">Keep the last 3 months</option>
+                  <option value="6">Keep the last 6 months</option>
+                  <option value="12">Keep the last 12 months</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setPruneOpen(true)}
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-rose-300 px-4 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete old
+                </button>
+              </div>
+            </div>
+          )}
+          {canResetData && (
             <div className="flex items-center justify-between rounded-2xl border border-rose-200 bg-white p-4">
               <div>
                 <p className="text-sm font-semibold text-slate-900">Reset Attendance</p>
-                <p className="text-xs text-slate-500">Owner permission required</p>
+                <p className="text-xs text-slate-500">Deletes all attendance. Owner only.</p>
               </div>
               <button
                 type="button"
@@ -500,6 +567,17 @@ export function SettingsUsagePage() {
         busy={busy}
         onConfirm={() => void handleConfirmRemoveAdmin()}
         onCancel={() => setRemoveTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={pruneOpen}
+        title={`Delete attendance from before ${pruneBeforeLabel}?`}
+        description="Those records and their photos are deleted for good. Newer attendance, employees and salary rates stay."
+        confirmLabel="Delete old"
+        destructive
+        busy={busy}
+        onConfirm={() => void handleConfirmPrune()}
+        onCancel={() => setPruneOpen(false)}
       />
 
       <ConfirmDialog

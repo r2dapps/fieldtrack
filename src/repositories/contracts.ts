@@ -42,9 +42,11 @@ export interface TenantRepository {
   updateSettings(tenantId: string, settings: Partial<TenantSettings>): Promise<Tenant>;
   getUsage(tenantId: string): Promise<TenantUsage>;
   /** Publishes this company's usage totals for the platform operator. */
-  reportUsage(tenantId: string): Promise<void>;
+  /** Reports the company's totals to the operator. Resolves with the estimated bytes stored. */
+  reportUsage(tenantId: string): Promise<number>;
   listAuditLogs(tenantId: string, limit?: number): Promise<AuditLogEntry[]>;
-  resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }>;
+  /** Deletes attendance and photos: everything, or only days before `beforeDate` (YYYY-MM-DD). */
+  resetAttendanceData(tenantId: string, beforeDate?: string): Promise<{ deletedRecords: number }>;
   listAdmins(tenantId: string): Promise<TenantAdmin[]>;
   inviteAdmin(tenantId: string, email: string, role: AdminRole): Promise<void>;
   removeAdmin(tenantId: string, email: string): Promise<void>;

@@ -80,7 +80,7 @@ interface AppContextValue {
   liveAt: Date | null;
   updateBranding: (branding: Partial<TenantBranding>) => Promise<Tenant>;
   updateSettings: (settings: Partial<TenantSettings>) => Promise<Tenant>;
-  resetAttendanceData: () => Promise<{ deletedRecords: number }>;
+  resetAttendanceData: (beforeDate?: string) => Promise<{ deletedRecords: number }>;
   listAdmins: () => Promise<TenantAdmin[]>;
   inviteAdmin: (email: string, role?: AdminRole) => Promise<void>;
   removeAdmin: (email: string) => Promise<void>;
@@ -422,9 +422,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [requireUser]
   );
 
-  const resetAttendanceData = useCallback(async () => {
+  const resetAttendanceData = useCallback(async (beforeDate?: string) => {
     const actor = requireUser('tenant:reset_data');
-    const res = await tenantRepository.resetAttendanceData(actor.tenantId);
+    const res = await tenantRepository.resetAttendanceData(actor.tenantId, beforeDate);
     await loadTenantScoped(actor);
     return res;
   }, [requireUser, loadTenantScoped]);

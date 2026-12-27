@@ -43,6 +43,7 @@ import {
   validatePhone,
   normalizeHourlyRate,
 } from '../domain/validation';
+import { estimateCompanyBytes } from '../domain/usage';
 import type {
   AttendanceRepository,
   AuthRepository,
@@ -312,8 +313,14 @@ export class LocalTenantRepository implements TenantRepository {
     };
   }
 
-  async reportUsage(): Promise<void> {
+  async reportUsage(tenantId: string): Promise<number> {
     // Demo mode: the operator console reads the local data directly.
+    const usage = await this.getUsage(tenantId);
+    return estimateCompanyBytes({
+      photoBytes: usage.estimatedStorageBytes,
+      attendanceRecordCount: usage.attendanceRecordCount,
+      employeeCount: usage.employeeCount,
+    });
   }
 
   async listAuditLogs(tenantId: string, limit = 25): Promise<AuditLogEntry[]> {
@@ -321,23 +328,27 @@ export class LocalTenantRepository implements TenantRepository {
     return all.filter((a) => a.tenantId === tenantId).slice(0, limit);
   }
 
-  async resetAttendanceData(tenantId: string): Promise<{ deletedRecords: number }> {
+  async resetAttendanceData(tenantId: string, beforeDate?: string): Promise<{ deletedRecords: number }> {
     const logs = loadLogs();
-    const kept = logs.filter((l) => l.tenantId !== tenantId);
-    const deletedRecords = logs.length - kept.length;
+    const goes = (l: AttendanceLog) => l.tenantId === tenantId && (!beforeDate || l.workDate < beforeDate);
+    const gone = new Set(logs.filter(goes).map((l) => l.id));
+    const kept = logs.filter((l) => !gone.has(l.id));
+    const deletedRecords = gone.size;
     writeJson(KEYS.attendance, kept);
 
     const employees = loadEmployees().map((emp) =>
-      emp.tenantId === tenantId ? { ...emp, activeSessionId: null } : emp
+      emp.tenantId === tenantId && emp.activeSessionId && gone.has(emp.activeSessionId)
+        ? { ...emp, activeSessionId: null }
+        : emp
     );
     writeJson(KEYS.employees, employees);
 
+    const remaining = kept.filter((l) => l.tenantId === tenantId);
     const map = loadUsageMap();
     map[tenantId] = {
       ...(map[tenantId] ?? createSeedUsage(tenantId)),
-      attendanceRecordCount: 0,
-      photoCount: 0,
-      estimatedStorageBytes: 0,
+      attendanceRecordCount: remaining.length,
+      ...(beforeDate ? {} : { photoCount: 0, estimatedStorageBytes: 0 }),
       lastUpdatedAt: new Date().toISOString(),
     };
     writeJson(KEYS.usage, map);

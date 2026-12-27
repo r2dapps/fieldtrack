@@ -7,6 +7,7 @@ import type { AdminRole, CompanyUsage, ManagedTenant } from '../../domain/types'
 import { platformRepository, tenantRepository } from '../../repositories';
 import { CopyButton } from '../components/CopyButton';
 import { Field } from '../components/Field';
+import { FREE_STORAGE_BYTES, estimateCompanyBytes } from '../../domain/usage';
 import { useApp } from '../../state/AppContext';
 
 /**
@@ -15,15 +16,7 @@ import { useApp } from '../../state/AppContext';
  * its login code, usage counters and owner invitation, and every change is audit-logged.
  */
 
-/** Firebase free (Spark) plan limits for the database. */
-const FREE_STORAGE_BYTES = 1024 * 1024 * 1024;
-/** Rough size of the small data around each record (two list thumbnails, GPS, times). */
-const BYTES_PER_RECORD = 15_000;
-const BYTES_PER_EMPLOYEE = 2_000;
-
-function estimateBytes(u: CompanyUsage): number {
-  return u.photoBytes + u.attendanceRecordCount * BYTES_PER_RECORD + u.employeeCount * BYTES_PER_EMPLOYEE;
-}
+const estimateBytes = (u: CompanyUsage): number => estimateCompanyBytes(u);
 
 function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
@@ -322,7 +315,9 @@ export function SuperAdminPage() {
               <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
                 {usage.length} of {tenants.length} {tenants.length === 1 ? 'company has' : 'companies have'} reported. A
                 company's numbers refresh when its owner or admin opens their dashboard. Free plan limits: 1 GB stored,
-                50,000 reads and 20,000 writes a day. Only Firebase knows the exact reads and writes used today.
+                50,000 reads and 20,000 writes a day. Only Firebase knows the exact reads and writes used today. Each
+                company's owner and admins are warned on their Home page at 70% and 90% of the storage, and the owner can
+                delete old attendance in Settings, Data. The limits themselves only rise on Firebase's paid Blaze plan.
               </p>
             </section>
             <div className="flex items-center gap-2">
