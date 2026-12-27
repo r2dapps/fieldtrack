@@ -32,6 +32,7 @@ from the app.
 This guide takes about 15 minutes. You need:
   - An Android phone with internet.
   - The file "FieldTrack.apk" that was sent to you together with this guide.
+  - iPhone users: see "IPHONE USERS" near the end. There is no file to install.
 
 There are 4 parts:
   Part 1. Install the app on your phone
@@ -86,11 +87,13 @@ On the phone app: at the bottom of the login screen, tap "Admin Portal".
  1. Type your Email and your Password from the box above.
     Tap "Sign In".
 
- 2. You are now on the admin Home page. The menu has five items:
-      Home      - today's summary: who is present, late, or absent
+ 2. You are now on the admin Home page. The menu has six items:
+      Home      - today's summary: who is present, late, or absent.
+                  It updates by itself. You do not need to refresh.
       Calendar  - attendance day by day for the month
       Team      - the list of employees
       Logs      - every check-in and check-out, with photo and place
+      Salary    - hours worked and salary for each employee, by month
       Settings  - company name, rules, and other admins
 
  3. Tap "Team", then tap "Add employee".
@@ -102,11 +105,15 @@ On the phone app: at the bottom of the login screen, tap "Admin Portal".
       Password       : choose one, at least 8 letters or numbers.
                        Write it down. You need it in Part 3.
       Work zone      : for example  Head Office
+      Salary per hour: for example  100  (rupees for one hour of work)
     The other boxes can be left empty.
+    For an employee you already added: Team > "Edit" > type the
+    "Salary per hour" > "Save".
 
  5. Tap "Create employee". The new employee appears in the Team list.
 
- 6. Tap "Sign out" in the menu.
+ 6. Tap "Sign out" at the top right. The app asks "Sign out?".
+    Tap "Sign out" to leave, or "Cancel" to stay.
 
 
 PART 3. LOG IN AS THE EMPLOYEE AND MARK ATTENDANCE
@@ -129,7 +136,13 @@ Do this part on the phone app. This is what every employee will do each day.
     where you are, the address, and the word "verified".
     Tip: standing near a window or outdoors gives a more exact location.
 
- 4. Tap the big blue button "Check In".
+ 4. If it is after the company's "Late after" time (9:30 AM unless you
+    change it in Settings), a box "Reason for coming late" appears. The
+    employee must type the reason before checking in.
+    If it is not late, the employee can still tap "Different place today?
+    Add a note" to tell you why they are somewhere else.
+
+    Tap the big blue button "Check In".
 
  5. The phone asks to use the camera. Tap "While using the app".
 
@@ -159,14 +172,18 @@ Do this part on the phone app. This is what every employee will do each day.
 12. To finish the day: tap "Clock" at the bottom, tap the dark button
     "Check Out", and take a photo the same way.
 
-13. Tap "Profile", scroll down, and tap "Sign out".
+13. Tap "Sign out" at the top right, then "Sign out" again to confirm.
+    It is in the same place on every screen.
 
 
 PART 4. SEE THE ATTENDANCE AS {role_upper}
 -------------------------------------------
  1. Log in as {role_article} again (same as Part 2, step 1).
 
- 2. "Home" shows today's numbers.
+ 2. "Home" shows today's numbers. Keep it open: when an employee checks
+    in or out, it appears within a few seconds. The line "Live - updated"
+    under the date shows the time of the last update. A late employee's
+    reason is shown under their name ("Reason: ...").
 
  3. Tap "Logs". You see the check-in and check-out you just made.
       - The buttons at the top ("Today", "Yesterday", "Last 7 days",
@@ -180,6 +197,31 @@ PART 4. SEE THE ATTENDANCE AS {role_upper}
       - "Export CSV" downloads the list as a file you can open in Excel.
 
  4. Tap "Calendar" to see the month.
+
+ 5. Tap "Salary".
+      - Choose the month with the arrows, and one employee or "Everyone".
+      - Salary = hours worked x salary per hour.
+      - Tap an employee to see each day.
+      - A day without a check-out is not paid until you fix its times in
+        "Calendar". The page tells you when this happens.
+      - "Export CSV" downloads the month as a file you can open in Excel.
+
+ 6. Tap "Settings", then "Policy", to change the "Late after" time.
+
+
+IPHONE USERS
+------------
+There is no iPhone app file. iPhone users use the website, and can put it on
+the home screen so it opens like an app:
+ 1. Open Safari (not Chrome) and go to:  {site}
+ 2. Tap the Share button (a square with an arrow pointing up).
+ 3. Scroll down and tap "Add to Home Screen", then "Add".
+ 4. Open "FieldTrack" from the home screen and log in the same way.
+ 5. When asked, allow Location and Camera.
+On iPhone the fake-location check and the address on the photo do not work;
+the photo still has the Lat and Long numbers, the time and a map link.
+In Settings > Policy, keep "Check-in only from the Android app" turned OFF,
+or iPhone users will not be able to check in.
 
 
 THINGS YOU MAY NOTICE

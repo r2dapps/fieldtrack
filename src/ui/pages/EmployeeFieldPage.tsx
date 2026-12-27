@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   Building2,
@@ -11,9 +10,9 @@ import {
   ExternalLink,
   Hash,
   History,
-  LogOut,
   Mail,
   MapPin,
+  MessageSquarePlus,
   Phone,
   ShieldCheck,
   User,
@@ -21,6 +20,7 @@ import {
 import {
   buildMapsUrl,
   computeLiveDurationMinutes,
+  evaluatePunctuality,
   formatCoordinates,
   formatDate,
   formatDuration,
@@ -32,13 +32,13 @@ import type { AttendanceLog, CapturedPhotoPayload, GeoPoint } from '../../domain
 import { useApp } from '../../state/AppContext';
 import { AttendanceDetail } from '../components/AttendanceDetail';
 import { GeoCameraModal } from '../components/GeoCameraModal';
+import { SignOutButton } from '../components/SignOutButton';
 import { StatusBadge } from '../components/StatusBadge';
 
 type FieldTab = 'clock' | 'history' | 'profile';
 
 export function EmployeeFieldPage() {
-  const { user, tenant, employees, logs, checkIn, checkOut, signOut } = useApp();
-  const navigate = useNavigate();
+  const { user, tenant, employees, logs, checkIn, checkOut } = useApp();
 
   const [activeTab, setActiveTab] = useState<FieldTab>('clock');
   const [location, setLocation] = useState<GeoPoint | null>(null);
@@ -51,6 +51,10 @@ export function EmployeeFieldPage() {
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  /** What the employee tells the manager with this check-in or check-out. */
+  const [note, setNote] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
 
   const brandName = tenant?.branding.appDisplayName ?? 'FieldTrack';
   const brandColor = tenant?.branding.primaryColor ?? '#2563eb';
@@ -94,6 +98,19 @@ export function EmployeeFieldPage() {
     [openLog, nowTick]
   );
 
+  // The first check-in of the day after the company's "late after" time needs a reason.
+  const lateNow = useMemo(() => {
+    if (openLog || !tenant) return false;
+    const today = toLocalDateKey(new Date(nowTick));
+    if (myLogs.some((log) => log.workDate === today)) return false;
+    return (
+      evaluatePunctuality(new Date(nowTick).toISOString(), tenant.settings.lateCutoffMinutes, timeZone) === 'late'
+    );
+    // Re-checked once a minute, not every second.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openLog, tenant, myLogs, timeZone, Math.floor(nowTick / 60000)]);
+  const showNote = lateNow || noteOpen;
+
   const appOnly = Boolean(tenant?.settings.requireAppCheckIn) && !isAndroidApp();
 
   /** Reads a fresh GPS fix. Resolves with the fix, or null when it could not be read or trusted. */
@@ -127,6 +144,11 @@ export function EmployeeFieldPage() {
       setToast({ kind: 'err', text: 'Your company only accepts attendance from the FieldTrack Android app.' });
       return;
     }
+    if (lateNow && note.trim().length < 5) {
+      setToast({ kind: 'err', text: 'You are late. Write the reason below, then check in.' });
+      noteRef.current?.focus();
+      return;
+    }
     // A fix older than two minutes is refreshed: the photo must be tagged where it is taken.
     const fresh =
       location && Date.now() - new Date(location.capturedAt).getTime() < 120_000
@@ -153,6 +175,7 @@ export function EmployeeFieldPage() {
           employeeId: user.employeeId,
           location: stamped,
           photo,
+          notes: note,
         });
         setToast({ kind: 'ok', text: 'Checked out' });
       } else {
@@ -160,9 +183,12 @@ export function EmployeeFieldPage() {
           employeeId: user.employeeId,
           location: stamped,
           photo,
+          notes: note,
         });
         setToast({ kind: 'ok', text: 'Checked in' });
       }
+      setNote('');
+      setNoteOpen(false);
     } catch (err) {
       setToast({
         kind: 'err',
@@ -171,11 +197,6 @@ export function EmployeeFieldPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleSignOut = async () => {
-    await signOut();
-    navigate('/login');
   };
 
   // "This month" on the Profile tab, from the records already on the phone.
@@ -188,6 +209,10 @@ export function EmployeeFieldPage() {
       late: new Set(mine.filter((log) => log.punctuality === 'late').map((log) => log.workDate)).size,
     };
   }, [myLogs]);
+
+  const signOutNote = openLog
+    ? 'You are still checked in. Signing out does not check you out: sign in again later to check out.'
+    : undefined;
 
   const lateAfter = tenant ? tenant.settings.lateCutoffMinutes : null;
   const profileRows = [
@@ -235,29 +260,35 @@ export function EmployeeFieldPage() {
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <span
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-white"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white"
             style={{ backgroundColor: brandColor }}
           >
             <MapPin className="h-4 w-4" strokeWidth={2.2} />
           </span>
-          <span className="text-base font-semibold tracking-tight text-slate-900">
+          <span className="truncate text-base font-semibold tracking-tight text-slate-900">
             {brandName}
           </span>
         </div>
-        {openLog ? (
-          <StatusBadge status={openLog.sessionStatus} />
-        ) : (
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-            Not checked in
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-2 pl-2">
+          {openLog ? (
+            <StatusBadge status={openLog.sessionStatus} />
+          ) : (
+            <span className="whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+              Not checked in
+            </span>
+          )}
+          <SignOutButton
+            to="/login"
+            note={signOutNote}
+          />
+        </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-24 pt-6">
         {activeTab === 'clock' && (
-          <div className="flex flex-1 flex-col items-center justify-between gap-6">
+          <div className={`flex flex-1 flex-col items-center justify-between ${showNote ? 'gap-4' : 'gap-6'}`}>
             <div className="flex flex-col items-center text-center">
               <p className="text-4xl font-semibold tracking-tight text-slate-900 tabular-nums">
                 {currentClock}
@@ -274,7 +305,7 @@ export function EmployeeFieldPage() {
               disabled={submitting || locating}
               onClick={() => void handleOpenPunch()}
               style={!openLog ? { backgroundColor: brandColor } : undefined}
-              className={`flex h-44 w-44 flex-col items-center justify-center gap-2 rounded-full text-white shadow-lg transition-transform active:scale-95 disabled:opacity-60 ${
+              className={`flex ${showNote ? 'h-36 w-36' : 'h-44 w-44'} flex-col items-center justify-center gap-2 rounded-full text-white shadow-lg transition-transform active:scale-95 disabled:opacity-60 ${
                 openLog
                   ? 'bg-slate-900 ring-8 ring-slate-200 hover:bg-slate-800'
                   : 'ring-8 ring-blue-100 hover:opacity-95'
@@ -297,6 +328,52 @@ export function EmployeeFieldPage() {
               >
                 {toast.text}
               </div>
+            )}
+
+            {showNote ? (
+              <div
+                className={`w-full rounded-2xl border bg-white p-4 shadow-xs ${
+                  lateNow ? 'border-amber-300' : 'border-slate-200'
+                }`}
+              >
+                <label htmlFor="punch-note" className="block text-sm font-semibold text-slate-900">
+                  {lateNow ? 'Reason for coming late' : 'Note for your manager'}
+                  <span className="ml-1 text-xs font-normal text-slate-500">
+                    {lateNow ? '(required)' : '(optional)'}
+                  </span>
+                </label>
+                <textarea
+                  id="punch-note"
+                  ref={noteRef}
+                  value={note}
+                  onChange={(event) => {
+                    setNote(event.target.value.slice(0, 300));
+                    if (toast?.kind === 'err') setToast(null);
+                  }}
+                  rows={2}
+                  maxLength={300}
+                  placeholder={
+                    lateNow
+                      ? 'For example: traffic, went to the site first, permission from manager'
+                      : 'For example: working at a different place today'
+                  }
+                  className="mt-2 w-full resize-none rounded-xl border border-slate-300 px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  {lateNow
+                    ? 'Also say so here if you are working at a different place. Your manager sees this with your photo.'
+                    : 'Your manager sees this with your photo and location.'}
+                </p>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setNoteOpen(true)}
+                className="-my-2 flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-blue-700 hover:bg-blue-50"
+              >
+                <MessageSquarePlus className="h-4 w-4" />
+                {openLog ? 'Add a note to check-out' : 'Different place today? Add a note'}
+              </button>
             )}
 
             <div className="w-full rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -461,14 +538,11 @@ export function EmployeeFieldPage() {
               })}
             </dl>
 
-            <button
-              type="button"
-              onClick={handleSignOut}
+            <SignOutButton
+              to="/login"
+              note={signOutNote}
               className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-white py-3 text-sm font-semibold text-rose-600 hover:bg-rose-50"
-            >
-              <LogOut className="h-4 w-4" />
-              Sign out
-            </button>
+            />
           </div>
         )}
       </main>

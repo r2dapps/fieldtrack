@@ -523,6 +523,11 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
       const admin = as(ADMIN);
       await allowed(updateDoc(doc(admin, `tenants/${T1}/employees/e2`), { status: 'inactive', updatedAt: 'now' }));
       await denied(updateDoc(doc(admin, `tenants/${T1}/employees/e2`), { tenantId: T2 }));
+      // Salary per hour: managers set it, it must be a sensible number, employees never can.
+      await allowed(updateDoc(doc(admin, `tenants/${T1}/employees/e2`), { hourlyRate: 120.5, updatedAt: 'now' }));
+      await denied(updateDoc(doc(admin, `tenants/${T1}/employees/e2`), { hourlyRate: -1, updatedAt: 'now' }));
+      await denied(updateDoc(doc(admin, `tenants/${T1}/employees/e2`), { hourlyRate: 'lots', updatedAt: 'now' }));
+      await denied(updateDoc(doc(as(EMP2), `tenants/${T1}/employees/e2`), { hourlyRate: 9999, updatedAt: 'now' }));
       await denied(updateDoc(doc(admin, `tenants/${T1}/employees/e2`), { activeSessionId: 'forged' }));
       await denied(deleteDoc(doc(admin, `tenants/${T1}/employees/e2`)));
       await allowed(deleteDoc(doc(as(OWNER), `tenants/${T1}/employees/e2`)));

@@ -104,6 +104,8 @@ export interface Employee {
   department: string;
   designation: string;
   assignedZone: string;
+  /** Pay for one hour of work, in the company's currency. 0 means not set. */
+  hourlyRate: number;
   status: EmployeeStatus;
   activeSessionId: string | null;
   createdAt: string;
@@ -226,6 +228,7 @@ export interface CreateEmployeeInput {
   department?: string;
   designation?: string;
   assignedZone?: string;
+  hourlyRate?: number;
 }
 
 export interface UpdateEmployeeInput {
@@ -235,6 +238,7 @@ export interface UpdateEmployeeInput {
   department?: string;
   designation?: string;
   assignedZone?: string;
+  hourlyRate?: number;
   status?: EmployeeStatus;
   phoneVerified?: boolean;
 }

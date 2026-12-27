@@ -24,6 +24,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -77,6 +78,7 @@ import {
   normalizeEmployeeCode,
   normalizePhone,
   validateEmployeeInput,
+  normalizeHourlyRate,
   validateHexColor,
   validatePassword,
 } from '../domain/validation';
@@ -265,6 +267,7 @@ function mapEmployee(id: string, raw: DocumentData): Employee {
     department: String(raw.department ?? ''),
     designation: String(raw.designation ?? ''),
     assignedZone: String(raw.assignedZone ?? ''),
+    hourlyRate: Number(raw.hourlyRate ?? 0) || 0,
     status: raw.status ?? 'active',
     activeSessionId: raw.activeSessionId ?? null,
     createdAt: toIso(raw.createdAt),
@@ -1126,6 +1129,7 @@ export class FirebaseEmployeeRepository implements EmployeeRepository {
         department: (input.department ?? '').trim(),
         designation: (input.designation ?? '').trim(),
         assignedZone: (input.assignedZone ?? '').trim(),
+        hourlyRate: normalizeHourlyRate(input.hourlyRate),
         status: requireOtp ? 'pending_verification' : 'active',
         activeSessionId: null,
         createdAt: now,
@@ -1175,6 +1179,7 @@ export class FirebaseEmployeeRepository implements EmployeeRepository {
     if (input.department !== undefined) patch.department = input.department.trim();
     if (input.designation !== undefined) patch.designation = input.designation.trim();
     if (input.assignedZone !== undefined) patch.assignedZone = input.assignedZone.trim();
+    if (input.hourlyRate !== undefined) patch.hourlyRate = normalizeHourlyRate(input.hourlyRate);
     if (input.status !== undefined) patch.status = input.status;
     if (input.phoneVerified !== undefined) patch.phoneVerified = input.phoneVerified;
 
@@ -1306,6 +1311,17 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
       }
     }
 
+    // A whole month (calendar, salary) is downloaded once and reused for a while.
+    const wholeMonth =
+      filter?.dateFrom && filter.dateTo && !filter.date && !filter.employeeId && !filter.sessionStatus && !filter.maxRows &&
+      filter.dateFrom.endsWith('-01') && filter.dateTo === `${filter.dateFrom.slice(0, 7)}-31`
+        ? `${tenantId}:${filter.dateFrom.slice(0, 7)}`
+        : null;
+    if (wholeMonth) {
+      const cached = fresh(monthLogsCache.get(wholeMonth));
+      if (cached) return cached.logs;
+    }
+
     const constraints: QueryConstraint[] = [];
     // The employeeId filter is also what lets the rules prove an employee reads only their own.
     if (filter?.employeeId) constraints.push(where('employeeId', '==', filter.employeeId));
@@ -1320,7 +1336,9 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
     constraints.push(orderBy('checkInAt', 'desc'), limit(filter?.maxRows ?? (ranged ? 2000 : 100)));
 
     const snap = await getDocs(query(collection(db, 'tenants', tenantId, 'attendance_sessions'), ...constraints));
-    return snap.docs.map((d) => mapAttendanceDoc(d.data(), d.id));
+    const rows = snap.docs.map((d) => mapAttendanceDoc(d.data(), d.id));
+    if (wholeMonth) monthLogsCache.set(wholeMonth, { at: Date.now(), logs: rows });
+    return rows;
   }
 
   /** Summaries are computed from the month's sessions (there is no server to pre-aggregate). */
@@ -1333,6 +1351,24 @@ export class FirebaseAttendanceRepository implements AttendanceRepository {
     ]);
     monthLogsCache.set(key, { at: fresh(monthLogsCache.get(key))?.at ?? Date.now(), logs });
     return Array.from(computeDailySummaries(tenantId, employees, logs).values());
+  }
+
+  async watchDay(tenantId: string, date: string, onChange: (logs: AttendanceLog[]) => void): Promise<() => void> {
+    const { db } = requireFirebase();
+    let first = true;
+    // One listener on today's sessions. Firestore bills the documents once when it starts,
+    // then one read per check-in or check-out. Nothing is polled.
+    return onSnapshot(
+      query(collection(db, 'tenants', tenantId, 'attendance_sessions'), where('workDate', '==', date)),
+      (snap) => {
+        if (!first) forgetAttendance(tenantId);
+        first = false;
+        onChange(snap.docs.map((d) => mapAttendanceDoc(d.data({ serverTimestamps: 'estimate' }), d.id)));
+      },
+      () => {
+        /* offline or signed out: the screen keeps what it has */
+      }
+    );
   }
 
   async getOpenLogForEmployee(tenantId: string, employeeId: string): Promise<AttendanceLog | null> {

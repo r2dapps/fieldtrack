@@ -141,7 +141,7 @@ export function AttendanceDetail({
           )}
           {log.notes && (
             <section>
-              <h3 className="text-sm font-semibold text-slate-900">Notes</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Reason / notes</h3>
               <p className="mt-1 text-xs text-slate-600">{log.notes}</p>
             </section>
           )}

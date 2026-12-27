@@ -202,7 +202,7 @@ def preview_suite(run: Run, page: Page, vp: str) -> None:
     page.wait_for_url(re.compile(r"#/admin$"), timeout=10000)
     audit("owner_dashboard")
     for route, name in [("/admin/calendar", "owner_calendar"), ("/admin/employees", "owner_employees"),
-                        ("/admin/logs", "owner_logs"), ("/admin/settings", "owner_settings")]:
+                        ("/admin/logs", "owner_logs"), ("/admin/salary", "owner_salary"), ("/admin/settings", "owner_settings")]:
         page.goto(run.url(route))
         audit(name)
     run.check(f"{vp}: owner sees no link to the platform console", page.locator('a[href*="superadmin"]').count() == 0)
@@ -253,6 +253,15 @@ def preview_suite(run: Run, page: Page, vp: str) -> None:
     cta = page.get_by_role("button", name=re.compile("check.?in|check.?out", re.I))
     run.check(f"{vp}: employee home has one obvious check-in/out button", cta.count() >= 1, f"{cta.count()} found")
     if cta.count():
+        reason = page.get_by_label(re.compile("Reason for coming late"))
+        if reason.count():
+            cta.first.click()
+            page.wait_for_timeout(500)
+            run.check(f"{vp}: a late check-in without a reason is refused", "Write the reason" in text(page) and page.get_by_role("button", name="Take photo").count() == 0)
+            reason.fill("Traffic on the way (QA)")
+        else:
+            page.get_by_role("button", name=re.compile("Add a note")).click()
+            page.get_by_label(re.compile("Note for your manager")).fill("At a different site (QA)")
         cta.first.click()
         page.wait_for_timeout(800)
         opened = page.get_by_role("button", name="Take photo")
@@ -303,7 +312,9 @@ def live_journey(run: Run, page: Page, vp: str, creds_path: Path) -> None:
         settle(page, 1500)
 
     def logout() -> None:
+        # The header button asks first; the dialog's own button confirms.
         page.get_by_role("button", name="Sign out").first.click()
+        page.get_by_role("dialog").get_by_role("button", name="Sign out").click()
         settle(page, 800)
 
     # ---- owner
@@ -359,6 +370,9 @@ def live_journey(run: Run, page: Page, vp: str, creds_path: Path) -> None:
         btn = page.get_by_role("button", name=label)
         if not btn.count():  # left over from an earlier run
             continue
+        late_reason = page.get_by_label(re.compile("Reason for coming late"))
+        if late_reason.count():
+            late_reason.fill("QA run")
         btn.click()
         page.get_by_role("button", name="Take photo").click(timeout=20000)
         page.get_by_role("button", name="Use Photo").click(timeout=20000)
@@ -377,8 +391,8 @@ def live_journey(run: Run, page: Page, vp: str, creds_path: Path) -> None:
     page.goto(run.url("/admin/employees"))
     settle(page, 800)
     run.check(f"{vp}: employee cannot open the admin area", route_of(page) == "/field", route_of(page))
-    page.get_by_role("button", name="Profile").click()
-    page.get_by_role("button", name="Sign out").click()
+    page.get_by_role("button", name="Sign out").first.click()
+    page.get_by_role("dialog").get_by_role("button", name="Sign out").click()
     settle(page, 800)
 
     # ---- admin

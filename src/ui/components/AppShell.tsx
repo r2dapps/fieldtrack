@@ -1,36 +1,32 @@
 import type { ReactNode } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import {
   CalendarDays,
   Clock,
+  IndianRupee,
   LayoutGrid,
-  LogOut,
   MapPin,
   Settings,
   Users,
 } from 'lucide-react';
 import { getRoleLabel } from '../../domain/rbac';
 import { useApp } from '../../state/AppContext';
+import { SignOutButton } from './SignOutButton';
 
 const ADMIN_NAV = [
   { to: '/admin', label: 'Home', icon: LayoutGrid, end: true },
   { to: '/admin/calendar', label: 'Calendar', icon: CalendarDays, end: false },
   { to: '/admin/employees', label: 'Team', icon: Users, end: false },
   { to: '/admin/logs', label: 'Logs', icon: Clock, end: false },
+  { to: '/admin/salary', label: 'Salary', icon: IndianRupee, end: false },
   { to: '/admin/settings', label: 'Settings', icon: Settings, end: false },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, tenant, signOut } = useApp();
-  const navigate = useNavigate();
+  const { user, tenant } = useApp();
 
   const brandName = tenant?.branding.appDisplayName ?? 'FieldTrack';
   const brandColor = tenant?.branding.primaryColor ?? '#2563eb';
-
-  const handleSignOut = async () => {
-    await signOut();
-    navigate('/admin/login');
-  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -55,14 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {brandName}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={handleSignOut}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-100"
-        >
-          <LogOut className="h-4 w-4" />
-          Sign out
-        </button>
+        <SignOutButton to="/admin/login" />
       </header>
 
       <div className="flex">
@@ -125,14 +114,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="flex w-full items-center justify-center gap-2 h-10 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign out
-            </button>
+            <SignOutButton
+              to="/admin/login"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            />
           </div>
         </aside>
 
@@ -147,7 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Primary"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-5">
+        <div className="mx-auto grid max-w-lg grid-cols-6">
           {ADMIN_NAV.map((item) => {
             const Icon = item.icon;
             return (

@@ -61,6 +61,10 @@ export function SettingsUsagePage() {
   );
 
   const [timezone, setTimezone] = useState(tenant?.settings.timezone ?? 'Asia/Kolkata');
+  const [lateAfter, setLateAfter] = useState(() => {
+    const minutes = tenant?.settings.lateCutoffMinutes ?? 570;
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  });
   const [maxGpsAccuracy, setMaxGpsAccuracy] = useState(
     String(tenant?.settings.maxGpsAccuracyMeters ?? 150)
   );
@@ -101,8 +105,13 @@ export function SettingsUsagePage() {
     setFeedback(null);
     setBusy(true);
     try {
+      const [lateHours, lateMinutes] = lateAfter.split(':').map(Number);
+      if (!Number.isFinite(lateHours) || !Number.isFinite(lateMinutes)) {
+        throw new Error('Choose the time after which a check-in is late.');
+      }
       await updateSettings({
         timezone,
+        lateCutoffMinutes: lateHours * 60 + lateMinutes,
         maxGpsAccuracyMeters: Number(maxGpsAccuracy) || 150,
         requirePhoneOtpVerification: requireOtp,
         requirePhotoWatermark: requireWatermark,
@@ -342,6 +351,21 @@ export function SettingsUsagePage() {
             <option value="Asia/Dubai">Asia/Dubai (GST)</option>
             <option value="America/New_York">America/New_York (ET)</option>
           </select>
+          <label htmlFor="policy-late-after" className="block text-xs font-medium text-slate-700">
+            Late after
+          </label>
+          <input
+            id="policy-late-after"
+            type="time"
+            required
+            value={lateAfter}
+            onChange={(e) => setLateAfter(e.target.value)}
+            className="!mt-1 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm tabular-nums"
+          />
+          <p className="!mt-1 text-xs text-slate-500">
+            A first check-in after this time is marked Late, and the employee must write a reason. Changing it
+            also changes which earlier days show as late.
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <label className="text-xs font-medium text-slate-600">
               Max GPS (m)

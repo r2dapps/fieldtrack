@@ -82,4 +82,9 @@ export interface AttendanceRepository {
   checkIn(input: CheckInInput): Promise<AttendanceLog>;
   checkOut(input: CheckOutInput): Promise<AttendanceLog>;
   correctAttendance(input: AttendanceCorrectionInput): Promise<AttendanceLog>;
+  /**
+   * Live view of one day's attendance: calls back now and again whenever someone checks in
+   * or out. Resolves with the function that stops watching.
+   */
+  watchDay(tenantId: string, date: string, onChange: (logs: AttendanceLog[]) => void): Promise<() => void>;
 }

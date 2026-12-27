@@ -32,6 +32,7 @@ export type Permission =
   | 'attendance:view_all'
   | 'attendance:correct'
   | 'attendance:export'
+  | 'payroll:view'
   | 'attendance:clock_self'
   | 'attendance:view_self';
 
@@ -55,6 +56,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'attendance:view_all',
     'attendance:correct',
     'attendance:export',
+    'payroll:view',
   ],
   admin: [
     'tenant:view_dashboard',
@@ -67,6 +69,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'attendance:view_all',
     'attendance:correct',
     'attendance:export',
+    'payroll:view',
   ],
   employee: ['attendance:clock_self', 'attendance:view_self'],
 };

@@ -127,3 +127,12 @@ export function validateGeoPoint(
     errors,
   };
 }
+
+/** Cleans an hourly pay rate typed by an admin: not negative, two decimals at most. */
+export function normalizeHourlyRate(value: number | undefined | null): number {
+  if (value === undefined || value === null || Number.isNaN(value)) return 0;
+  if (!Number.isFinite(value) || value < 0 || value > 100000) {
+    throw new Error('Salary per hour must be between 0 and 100000.');
+  }
+  return Math.round(value * 100) / 100;
+}

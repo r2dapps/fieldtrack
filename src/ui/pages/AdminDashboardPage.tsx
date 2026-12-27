@@ -10,7 +10,7 @@ import { CopyButton } from '../components/CopyButton';
 import { StatusBadge } from '../components/StatusBadge';
 
 export function AdminDashboardPage() {
-  const { tenant, employees, logs, metrics, can } = useApp();
+  const { tenant, employees, logs, metrics, can, liveAt } = useApp();
   const timeZone = tenant?.settings.timezone ?? DEFAULT_TIMEZONE;
   const [detail, setDetail] = useState<AttendanceLog | null>(null);
 
@@ -53,6 +53,12 @@ export function AdminDashboardPage() {
         <div className="min-w-0">
           <p className="text-xs font-medium text-slate-500">{tenant?.branding.companyName}</p>
           <h1 className="text-lg font-semibold tracking-tight text-slate-900">Today, {todayLabel}</h1>
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 tabular-nums" aria-live="polite">
+            <span className={`h-2 w-2 rounded-full ${liveAt ? 'bg-emerald-500' : 'bg-slate-300'}`} aria-hidden="true" />
+            {liveAt
+              ? `Live · updated ${liveAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+              : 'Connecting to live updates...'}
+          </p>
         </div>
         {can('employees:create') && (
           <Link
@@ -197,6 +203,12 @@ export function AdminDashboardPage() {
                         {formatDuration(log.durationMinutes)}
                       </span>
                     </div>
+                    {log.notes && (
+                      <p className="mt-1 line-clamp-2 text-xs text-slate-700">
+                        <span className="font-medium text-slate-500">Reason: </span>
+                        {log.notes}
+                      </p>
+                    )}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <StatusBadge status={log.sessionStatus} />

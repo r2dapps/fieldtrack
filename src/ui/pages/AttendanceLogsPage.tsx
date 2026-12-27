@@ -114,6 +114,7 @@ export function AttendanceLogsPage() {
       'Out GPS',
       'Status',
       'Punctuality',
+      'Reason / notes',
     ];
     const escapeCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
     const rows = filtered.map((log) => {
@@ -130,6 +131,7 @@ export function AttendanceLogsPage() {
         log.checkOutLocation ? formatCoordinates(log.checkOutLocation) : '',
         log.sessionStatus,
         log.punctuality,
+        log.notes ?? '',
       ]
         .map(escapeCell)
         .join(',');
@@ -328,6 +330,12 @@ export function AttendanceLogsPage() {
                         {(log.checkInLocation.integrityFlags ?? []).includes('rooted') && ' · rooted phone'}
                       </span>
                     </div>
+                    {log.notes && (
+                      <p className="mt-1 line-clamp-2 text-xs text-slate-700">
+                        <span className="font-medium text-slate-500">Reason: </span>
+                        {log.notes}
+                      </p>
+                    )}
                   </div>
                   <div className="hidden shrink-0 sm:flex flex-col items-end gap-1">
                     <StatusBadge status={log.sessionStatus} />

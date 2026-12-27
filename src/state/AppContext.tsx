@@ -74,6 +74,10 @@ interface AppContextValue {
   ) => Promise<AttendanceLog>;
   listDailySummaries: (yearMonth: string) => Promise<DailySummary[]>;
   listLogsForDate: (date: string, employeeId?: string) => Promise<AttendanceLog[]>;
+  /** Every attendance record of one month (YYYY-MM), for the salary screen. */
+  listLogsForMonth: (yearMonth: string) => Promise<AttendanceLog[]>;
+  /** When the admin screens last received a live attendance update; null until the first one. */
+  liveAt: Date | null;
   updateBranding: (branding: Partial<TenantBranding>) => Promise<Tenant>;
   updateSettings: (settings: Partial<TenantSettings>) => Promise<Tenant>;
   resetAttendanceData: () => Promise<{ deletedRecords: number }>;
@@ -111,6 +115,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [liveAt, setLiveAt] = useState<Date | null>(null);
 
   /**
    * Loads only what the role is allowed to see. Employees get their own profile and their
@@ -389,6 +394,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user]
   );
 
+  const listLogsForMonth = useCallback(
+    async (yearMonth: string) => {
+      if (!user || !hasPermission(user.role, 'payroll:view')) return [];
+      return attendanceRepository.listLogs(user.tenantId, { dateFrom: `${yearMonth}-01`, dateTo: `${yearMonth}-31` });
+    },
+    [user]
+  );
+
   const updateBranding = useCallback(
     async (branding: Partial<TenantBranding>) => {
       const actor = requireUser('tenant:manage_branding');
@@ -439,6 +452,62 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [requireUser]
   );
 
+  // Live attendance for owners and admins: one listener on today's records, so a check-in on
+  // a phone shows up on the admin's screen by itself. It runs only while the page is visible.
+  const liveTenantId = user && hasPermission(user.role, 'attendance:view_all') ? user.tenantId : '';
+  const liveTimeZone = tenant?.settings.timezone ?? DEFAULT_TIMEZONE;
+  useEffect(() => {
+    if (!liveTenantId) {
+      setLiveAt(null);
+      return;
+    }
+    let stop: (() => void) | null = null;
+    let starting = false;
+    let disposed = false;
+
+    const start = () => {
+      if (stop || starting || document.hidden) return;
+      starting = true;
+      const day = toTimezoneDateKey(new Date(), liveTimeZone);
+      attendanceRepository
+        .watchDay(liveTenantId, day, (dayLogs) => {
+          setLogs((list) =>
+            [...dayLogs, ...list.filter((l) => l.workDate !== day)].sort((a, b) => b.checkInAt.localeCompare(a.checkInAt))
+          );
+          setEmployees((list) =>
+            list.map((e) => {
+              const open = dayLogs.find((l) => l.employeeId === e.id && !l.checkOutAt);
+              if (open) return e.activeSessionId === open.id ? e : { ...e, activeSessionId: open.id };
+              const closed = e.activeSessionId && dayLogs.some((l) => l.id === e.activeSessionId && l.checkOutAt);
+              return closed ? { ...e, activeSessionId: null } : e;
+            })
+          );
+          setLiveAt(new Date());
+        })
+        .then((unsubscribe) => {
+          starting = false;
+          if (disposed || document.hidden) unsubscribe();
+          else stop = unsubscribe;
+        })
+        .catch(() => {
+          starting = false;
+        });
+    };
+    const halt = () => {
+      stop?.();
+      stop = null;
+    };
+    const onVisibility = () => (document.hidden ? halt() : start());
+
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      halt();
+    };
+  }, [liveTenantId, liveTimeZone]);
+
   const metrics = useMemo(() => {
     const tz = tenant?.settings.timezone ?? DEFAULT_TIMEZONE;
     return computeDashboardMetrics(employees, logs, toTimezoneDateKey(new Date(), tz));
@@ -474,6 +543,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       correctAttendance,
       listDailySummaries,
       listLogsForDate,
+      listLogsForMonth,
+      liveAt,
       updateBranding,
       updateSettings,
       resetAttendanceData,
@@ -510,6 +581,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       correctAttendance,
       listDailySummaries,
       listLogsForDate,
+      listLogsForMonth,
+      liveAt,
       updateBranding,
       updateSettings,
       resetAttendanceData,

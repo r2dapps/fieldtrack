@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, MapPin, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { CreateEmployeeInput, Employee, EmployeeStatus } from '../../domain/types';
+import { formatMoney } from '../../domain/payroll';
 import { useApp } from '../../state/AppContext';
 import { Field } from '../components/Field';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -37,6 +38,8 @@ export function EmployeesPage() {
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageNotice, setPageNotice] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  /** Typed as text so the box can be empty; converted to a number on save. */
+  const [rateInput, setRateInput] = useState('');
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -56,6 +59,7 @@ export function EmployeesPage() {
   const openCreate = () => {
     setEditingEmployee(null);
     setForm(EMPTY_FORM);
+    setRateInput('');
     setFormError(null);
     setModalOpen(true);
   };
@@ -72,6 +76,7 @@ export function EmployeesPage() {
       designation: employee.designation,
       assignedZone: employee.assignedZone,
     });
+    setRateInput(employee.hourlyRate > 0 ? String(employee.hourlyRate) : '');
     setFormError(null);
     setNewPassword('');
     setPageNotice(null);
@@ -81,6 +86,11 @@ export function EmployeesPage() {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
+    const hourlyRate = rateInput.trim() === '' ? 0 : Number(rateInput);
+    if (!Number.isFinite(hourlyRate) || hourlyRate < 0) {
+      setFormError('Salary per hour must be a number, for example 120.');
+      return;
+    }
     setSaving(true);
     try {
       if (editingEmployee) {
@@ -92,9 +102,10 @@ export function EmployeesPage() {
           department: form.department,
           designation: form.designation,
           assignedZone: form.assignedZone,
+          hourlyRate,
         });
       } else {
-        await createEmployee(form);
+        await createEmployee({ ...form, hourlyRate });
       }
       setModalOpen(false);
     } catch (err) {
@@ -242,6 +253,9 @@ export function EmployeesPage() {
                           {emp.assignedZone}
                         </span>
                       )}
+                      <span className={`tabular-nums ${emp.hourlyRate > 0 ? '' : 'text-amber-700'}`}>
+                        {emp.hourlyRate > 0 ? `${formatMoney(emp.hourlyRate)} an hour` : 'No salary per hour'}
+                      </span>
                     </span>
                   </span>
                   {!canEdit && <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
@@ -360,6 +374,19 @@ export function EmployeesPage() {
                 placeholder="e.g. North Zone — Delhi NCR"
                 value={form.assignedZone ?? ''}
                 onChange={(e) => setForm({ ...form, assignedZone: e.target.value })}
+              />
+              <Field
+                label="Salary per hour (₹)"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step="0.01"
+                optional
+                autoComplete="off"
+                placeholder="e.g. 120"
+                hint="Used on the Salary page: hours worked x this amount. You can change it any time."
+                value={rateInput}
+                onChange={(e) => setRateInput(e.target.value)}
               />
               <Field
                 label="Email"

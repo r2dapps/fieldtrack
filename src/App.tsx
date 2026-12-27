@@ -15,6 +15,7 @@ const AttendanceLogsPage = lazy(() => import('./ui/pages/AttendanceLogsPage').th
 const EmployeeFieldPage = lazy(() => import('./ui/pages/EmployeeFieldPage').then((m) => ({ default: m.EmployeeFieldPage })));
 const EmployeeHistoryPage = lazy(() => import('./ui/pages/EmployeeHistoryPage').then((m) => ({ default: m.EmployeeHistoryPage })));
 const EmployeesPage = lazy(() => import('./ui/pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
+const SalaryPage = lazy(() => import('./ui/pages/SalaryPage').then((m) => ({ default: m.SalaryPage })));
 const SettingsUsagePage = lazy(() => import('./ui/pages/SettingsUsagePage').then((m) => ({ default: m.SettingsUsagePage })));
 const SuperAdminPage = lazy(() => import('./ui/pages/SuperAdminPage').then((m) => ({ default: m.SuperAdminPage })));
 
@@ -146,6 +147,16 @@ export function App() {
                 <RequirePermission permission="attendance:view_all">
                   <AppShell>
                     <AttendanceCalendarPage />
+                  </AppShell>
+                </RequirePermission>
+              }
+            />
+            <Route
+              path="/admin/salary"
+              element={
+                <RequirePermission permission="payroll:view">
+                  <AppShell>
+                    <SalaryPage />
                   </AppShell>
                 </RequirePermission>
               }

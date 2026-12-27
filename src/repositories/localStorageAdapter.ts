@@ -41,6 +41,7 @@ import {
   validateOtp,
   validatePassword,
   validatePhone,
+  normalizeHourlyRate,
 } from '../domain/validation';
 import type {
   AttendanceRepository,
@@ -131,7 +132,8 @@ function loadTenants(): Tenant[] {
 
 function loadEmployees(): Employee[] {
   const existing = readJson<Employee[] | null>(KEYS.employees, null);
-  if (existing) return existing;
+  // Records saved before salary existed have no rate.
+  if (existing) return existing.map((e) => ({ ...e, hourlyRate: e.hourlyRate ?? 0 }));
   const seeded = createSeedEmployees();
   writeJson(KEYS.employees, seeded);
   return seeded;
@@ -862,6 +864,7 @@ export class LocalEmployeeRepository implements EmployeeRepository {
       department: (input.department ?? '').trim() || 'Field Ops',
       designation: (input.designation ?? '').trim() || 'Field Staff',
       assignedZone: (input.assignedZone ?? '').trim() || 'General Zone',
+      hourlyRate: normalizeHourlyRate(input.hourlyRate),
       status: requireOtp ? 'pending_verification' : 'active',
       activeSessionId: null,
       createdAt: now,
@@ -922,6 +925,7 @@ export class LocalEmployeeRepository implements EmployeeRepository {
         input.designation !== undefined ? input.designation.trim() : current.designation,
       assignedZone:
         input.assignedZone !== undefined ? input.assignedZone.trim() : current.assignedZone,
+      hourlyRate: input.hourlyRate !== undefined ? normalizeHourlyRate(input.hourlyRate) : current.hourlyRate ?? 0,
       status: input.status ?? current.status,
       phoneVerified: input.phoneVerified ?? current.phoneVerified,
       updatedAt: new Date().toISOString(),
@@ -1024,6 +1028,17 @@ export class LocalAttendanceRepository implements AttendanceRepository {
       (l) => l.tenantId === tenantId && l.workDate.startsWith(yearMonth)
     );
     return Array.from(computeDailySummaries(tenantId, employees, logs).values());
+  }
+
+  async watchDay(tenantId: string, date: string, onChange: (logs: AttendanceLog[]) => void): Promise<() => void> {
+    // Demo mode: another tab of the same browser writing attendance triggers a "storage" event.
+    const push = () => onChange(loadLogs().filter((l) => l.tenantId === tenantId && l.workDate === date));
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === KEYS.attendance) push();
+    };
+    window.addEventListener('storage', onStorage);
+    push();
+    return () => window.removeEventListener('storage', onStorage);
   }
 
   async getOpenLogForEmployee(
